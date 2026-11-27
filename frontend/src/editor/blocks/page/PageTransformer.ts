@@ -1,5 +1,5 @@
 import { TextMatchTransformer } from '@lexical/markdown';
-import { LexicalNode, TextNode, $createTextNode } from 'lexical';
+import { LexicalNode, TextNode, $createTextNode, $getSelection, $isRangeSelection } from 'lexical';
 import { PageNode, $createPageNode, $isPageNode } from './PageNode';
 
 export const PAGE_RE = /\[([^\]]+)\]\(kepler-page:\/\/([a-zA-Z0-9_\-]+)\)/;
@@ -35,6 +35,10 @@ export const PAGE_TRANSFORMER: TextMatchTransformer = {
 
     for (const rep of replacement) {
       textNode.insertBefore(rep);
+    }
+    const sel = $getSelection();
+    if ($isRangeSelection(sel) && (sel.anchor.getNode() === textNode || sel.focus.getNode() === textNode)) {
+      (replacement[replacement.length - 1] as any).select();
     }
     textNode.remove();
   },

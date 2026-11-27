@@ -139,17 +139,25 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   };
 
   const handleSaveNotes = async (targetFileName: string, updatedMarkdown: string) => {
-    if (activeSubpageId && activeSubpage) {
+    if (!targetFileName) return;
+
+    // Detect subpage either via activeSubpage stack or targetFileName starting with "page-"
+    const isSubpageTarget = targetFileName.startsWith('page-') || (activeSubpageId === targetFileName);
+    if (isSubpageTarget) {
       try {
-        activeSubpage.content = updatedMarkdown;
-        await VaultAPI.saveSubpage(book.path, activeSubpageId, updatedMarkdown);
+        if (activeSubpage && activeSubpage.id === targetFileName) {
+          activeSubpage.content = updatedMarkdown;
+        }
+        setSubpageStack((prev) =>
+          prev.map((item) => (item.id === targetFileName ? { ...item, content: updatedMarkdown } : item))
+        );
+        await VaultAPI.saveSubpage(book.path, targetFileName, updatedMarkdown);
       } catch (err) {
         console.error('Failed to save subpage:', err);
       }
       return;
     }
 
-    if (!targetFileName) return;
     try {
       const targetCh = book.chapters.find((c) => c.fileName === targetFileName);
       const derivedTitle = extractFirstLineTitle(

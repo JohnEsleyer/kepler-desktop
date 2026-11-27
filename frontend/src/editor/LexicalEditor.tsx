@@ -38,6 +38,7 @@ import {
 import {
   FORMAT_TEXT_COMMAND,
   $getSelection,
+  $setSelection,
   $isRangeSelection,
   $createTextNode,
   $getRoot,
@@ -202,6 +203,7 @@ function EditorBridge({
     if (!isInitializedRef.current) {
       isInitializedRef.current = true;
       editor.update(() => {
+        $setSelection(null);
         const root = $getRoot();
         root.clear();
         const nodes = parseMarkdownToLexicalNodes(initialContent, EDITOR_TRANSFORMERS);
@@ -214,6 +216,7 @@ function EditorBridge({
         } else {
           root.append($createParagraphNode());
         }
+        root.selectStart();
       });
       isDirtyRef.current = false;
     }
@@ -321,9 +324,18 @@ function EditorBridge({
         const before = text.slice(0, match.index);
         const after = text.slice(match.index + full.length);
 
-        if (before) textNode.insertBefore($createTextNode(before));
-        textNode.insertBefore($createPageNode(subpageId, title));
-        if (after) textNode.insertBefore($createTextNode(after));
+        const replacementNodes: any[] = [];
+        if (before) replacementNodes.push($createTextNode(before));
+        replacementNodes.push($createPageNode(subpageId, title));
+        if (after) replacementNodes.push($createTextNode(after));
+
+        for (const r of replacementNodes) {
+          textNode.insertBefore(r);
+        }
+        const sel = $getSelection();
+        if ($isRangeSelection(sel) && (sel.anchor.getNode() === textNode || sel.focus.getNode() === textNode)) {
+          (replacementNodes[replacementNodes.length - 1] as any).select();
+        }
         textNode.remove();
       }
     });

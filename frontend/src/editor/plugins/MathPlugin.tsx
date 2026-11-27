@@ -3,7 +3,9 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getNodeByKey,
+  $getSelection,
   $isParagraphNode,
+  $isRangeSelection,
   DecoratorNode,
   LexicalNode,
   NodeKey,
@@ -236,6 +238,10 @@ export const MATH_TRANSFORMER: TextMatchTransformer = {
     for (const rep of replacement) {
       textNode.insertBefore(rep);
     }
+    const sel = $getSelection();
+    if ($isRangeSelection(sel) && (sel.anchor.getNode() === textNode || sel.focus.getNode() === textNode)) {
+      (replacement[replacement.length - 1] as any).select();
+    }
     textNode.remove();
   },
   type: 'text-match',
@@ -301,6 +307,10 @@ export function MathPlugin() {
 
       for (const rep of replacement) {
         node.insertBefore(rep);
+      }
+      const sel = $getSelection();
+      if ($isRangeSelection(sel) && (sel.anchor.getNode() === node || sel.focus.getNode() === node)) {
+        (replacement[replacement.length - 1] as any).select();
       }
       node.remove();
     });

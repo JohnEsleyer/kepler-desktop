@@ -2,7 +2,9 @@ import { ElementTransformer, $convertFromMarkdownString } from '@lexical/markdow
 import {
   $createParagraphNode,
   $createTextNode,
+  $getSelection,
   $isParagraphNode,
+  $isRangeSelection,
   $isRootNode,
   $isTextNode,
   LexicalNode,
@@ -328,9 +330,19 @@ export function TableMarkdownPlugin() {
       }
 
       const tableNode = $createTableFromRows(headerCells, dataRows);
+      const sel = $getSelection();
+      const isSelInRemoved = $isRangeSelection(sel) && (
+        sel.anchor.getNode() === pNode ||
+        sel.focus.getNode() === pNode ||
+        nodesToRemove.some((n) => sel.anchor.getNode() === n || sel.focus.getNode() === n)
+      );
+
       pNode.replace(tableNode);
       for (const n of nodesToRemove) {
         n.remove();
+      }
+      if (isSelInRemoved) {
+        tableNode.selectEnd();
       }
     });
   }, [editor]);

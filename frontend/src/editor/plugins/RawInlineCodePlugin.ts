@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { TextNode, $createTextNode } from 'lexical';
+import { TextNode, $createTextNode, $getSelection, $isRangeSelection } from 'lexical';
 import { $isCodeNode } from '@lexical/code';
 
 /**
@@ -30,6 +30,11 @@ export function RawInlineCodePlugin() {
         if (before) node.insertBefore($createTextNode(before));
         node.insertBefore(codeNode);
         if (after) node.insertBefore($createTextNode(after));
+
+        const sel = $getSelection();
+        if ($isRangeSelection(sel) && (sel.anchor.getNode() === node || sel.focus.getNode() === node)) {
+          codeNode.select();
+        }
         node.remove();
       }
     });

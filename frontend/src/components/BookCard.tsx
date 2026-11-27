@@ -80,9 +80,9 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onOpen, onEdit }) => {
 
       {/* Bottom Tags */}
       <div className={`relative z-10 flex flex-wrap gap-1 ${!showTitle ? 'mt-auto' : ''}`}>
-        {book.meta.tags.slice(0, 3).map((tag) => (
+        {book.meta.tags.slice(0, 3).map((tag, idx) => (
           <span
-            key={tag}
+            key={`${tag}-${idx}`}
             className="flex items-center gap-0.5 rounded border border-white/10 bg-black/50 px-1.5 py-0.5 text-[10px] text-slate-200 backdrop-blur-md"
           >
             <Tag size={9} /> {tag}
