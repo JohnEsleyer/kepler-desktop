@@ -57,8 +57,42 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     return hasInitialVisual ? 'visual' : 'none';
   });
 
+  // Draggable drawer width state (expand / minimize)
+  const [drawerWidth, setDrawerWidth] = useState<number>(420);
+  const [isDraggingDrawer, setIsDraggingDrawer] = useState<boolean>(false);
+
   // Live title overrides derived from the first line of each chapter note.
   const [chapterTitles, setChapterTitles] = useState<Record<string, string>>({});
+
+  // Handle dragging left and right to expand or minimize the side panel
+  useEffect(() => {
+    if (!isDraggingDrawer) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const newWidth = window.innerWidth - e.clientX;
+      const minWidth = 260;
+      const maxWidth = Math.max(minWidth, Math.min(window.innerWidth - 280, 1100));
+
+      if (newWidth <= minWidth) {
+        setDrawerWidth(minWidth);
+      } else if (newWidth >= maxWidth) {
+        setDrawerWidth(maxWidth);
+      } else {
+        setDrawerWidth(newWidth);
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsDraggingDrawer(false);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDraggingDrawer]);
 
   useEffect(() => {
     if (activeChapterIndex >= book.chapters.length) {
@@ -512,7 +546,29 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
         {/* Right Drawer: Companion Visual Simulation or Review Questions */}
         {rightDrawerMode === 'visual' && (
-          <div className="flex w-96 shrink-0 flex-col border-l border-slate-800 bg-[#070b14]">
+          <div
+            style={{ width: `${drawerWidth}px` }}
+            className="relative flex shrink-0 flex-col border-l border-slate-800 bg-[#070b14]"
+          >
+            {/* Draggable resize handle */}
+            <div
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setIsDraggingDrawer(true);
+              }}
+              onDoubleClick={() => setDrawerWidth(420)}
+              className="group absolute -left-1.5 top-0 bottom-0 z-30 w-3 cursor-col-resize select-none"
+              title="Drag to resize panel (Double-click to reset)"
+            >
+              <div
+                className={`h-full w-0.5 mx-auto transition-colors duration-150 ${
+                  isDraggingDrawer
+                    ? 'bg-indigo-500'
+                    : 'bg-transparent group-hover:bg-indigo-500/70'
+                }`}
+              />
+            </div>
+
             <VisualViewer
               chapterNumber={activeChapterIndex + 1}
               chapterTitle={activeChapterTitle}
@@ -527,11 +583,38 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           </div>
         )}
         {rightDrawerMode === 'questions' && (
-          <div className="flex w-96 shrink-0 flex-col border-l border-slate-800 bg-[#070b14]">
+          <div
+            style={{ width: `${drawerWidth}px` }}
+            className="relative flex shrink-0 flex-col border-l border-slate-800 bg-[#070b14]"
+          >
+            {/* Draggable resize handle */}
+            <div
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setIsDraggingDrawer(true);
+              }}
+              onDoubleClick={() => setDrawerWidth(420)}
+              className="group absolute -left-1.5 top-0 bottom-0 z-30 w-3 cursor-col-resize select-none"
+              title="Drag to resize panel (Double-click to reset)"
+            >
+              <div
+                className={`h-full w-0.5 mx-auto transition-colors duration-150 ${
+                  isDraggingDrawer
+                    ? 'bg-indigo-500'
+                    : 'bg-transparent group-hover:bg-indigo-500/70'
+                }`}
+              />
+            </div>
+
             <QuestionsPane bookPath={book.path} questions={book.questions} onRefresh={onRefresh} />
           </div>
         )}
       </div>
+
+      {/* Full-screen mouse capture guard to prevent iframe from trapping drag events */}
+      {isDraggingDrawer && (
+        <div className="fixed inset-0 z-50 cursor-col-resize select-none" />
+      )}
     </div>
   );
 };
