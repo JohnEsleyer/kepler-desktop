@@ -27,6 +27,21 @@ export type SerializedMathNode = Spread<
   SerializedLexicalNode
 >;
 
+const MATH_PRESETS: Array<{ label: string; snippet: string }> = [
+  { label: 'Fraction', snippet: '\\frac{a}{b}' },
+  { label: 'Root', snippet: '\\sqrt{x}' },
+  { label: 'Integral', snippet: '\\int_{a}^{b} f(x)\\,\\dd x' },
+  { label: 'Sum', snippet: '\\sum_{i=1}^{n} x_i' },
+  { label: 'Limit', snippet: '\\lim_{x \\to \\infty} f(x)' },
+  { label: 'Deriv', snippet: '\\dv{y}{x}' },
+  { label: 'Partial', snippet: '\\pdv{f}{x}' },
+  { label: 'Bra-Ket', snippet: '\\braket{\\phi}{\\psi}' },
+  { label: 'Norm', snippet: '\\norm{v}' },
+  { label: 'Matrix', snippet: '\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}' },
+  { label: 'Cases', snippet: '\\begin{cases}\nx, & x \\ge 0 \\\\\n-x, & x < 0\n\\end{cases}' },
+  { label: 'Sets', snippet: '\\R, \\N, \\Z, \\Q, \\C' },
+];
+
 /**
  * Interactive KaTeX math renderer allowing double-click equation editing.
  */
@@ -52,14 +67,22 @@ const InteractiveMathViewer: React.FC<{
   return (
     <span
       contentEditable={false}
-      className="group relative inline-block cursor-pointer select-none"
+      className={`group relative cursor-pointer select-none ${
+        block ? 'my-2 block w-full' : 'inline-block'
+      }`}
       onDoubleClick={() => {
         setTempMath(math);
         setEditing(true);
       }}
       title="Double-click to edit LaTeX formula"
     >
-      <KaTeXMathViewer math={math} block={block} />
+      {block ? (
+        <span className="block rounded-xl border border-indigo-500/20 bg-[#060b1a] px-4 py-3 transition hover:border-indigo-400/40">
+          <KaTeXMathViewer math={math} block={block} />
+        </span>
+      ) : (
+        <KaTeXMathViewer math={math} block={block} />
+      )}
       {editing && (
         <span
           className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
@@ -75,6 +98,18 @@ const InteractiveMathViewer: React.FC<{
               onChange={(e) => setTempMath(e.target.value)}
               className="w-full resize-none rounded-xl border border-slate-700 bg-slate-900 p-2.5 font-mono text-xs text-indigo-200 outline-none focus:border-indigo-500"
             />
+            <span className="my-2 flex flex-wrap gap-1">
+              {MATH_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setTempMath(preset.snippet)}
+                  className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </span>
             <span className="my-2 block rounded-lg bg-black/50 p-2 text-center">
               <KaTeXMathViewer math={tempMath || '...'} block={block} />
             </span>
@@ -183,11 +218,12 @@ export function $isMathNode(node: LexicalNode | null | undefined): node is MathN
   return node instanceof MathNode;
 }
 
-export const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/;
+export const MATH_RE =
+  /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$([^$\n]+?)\$|\\\(([^\n]+?)\\\)/;
 
 /**
  * Normalizes multi-line and block math strings prior to Lexical markdown import
- * so that equations like:
+ * so that fenced math, \[...\], and equations like:
  * $$
  * \frac{a}{b}
  * $$
@@ -195,9 +231,10 @@ export const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/;
  */
 export function normalizeMarkdownMath(content: string): string {
   if (!content) return '';
-  return content.replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_, eq) => {
-    return `$$${eq.trim()}$$`;
-  });
+  return content
+    .replace(/```(?:math|latex|katex)\s*\n([\s\S]*?)\n\s*```/gi, (_, eq) => `$$${eq.trim()}$$`)
+    .replace(/\\\[\s*\n?([\s\S]*?)\n?\s*\\\]/g, (_, eq) => `$$${eq.trim()}$$`)
+    .replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_, eq) => `$$${eq.trim()}$$`);
 }
 
 /**
@@ -215,7 +252,7 @@ export const MATH_TRANSFORMER: TextMatchTransformer = {
   regExp: MATH_RE,
   replace: (textNode: TextNode, match: RegExpMatchArray) => {
     const full = match[0];
-    const equation = (match[1] ?? match[2] ?? '').trim();
+    const equation = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? '').trim();
     if (!equation) return;
 
     const text = textNode.getTextContent();
@@ -224,7 +261,7 @@ export const MATH_TRANSFORMER: TextMatchTransformer = {
 
     const before = text.slice(0, index);
     const after = text.slice(index + full.length);
-    const isBlock = match[1] !== undefined;
+    const isBlock = match[1] !== undefined || match[2] !== undefined;
 
     const replacement: LexicalNode[] = [];
     if (before) replacement.push($createTextNode(before));
@@ -289,12 +326,12 @@ export function MathPlugin() {
       // Respect escaped dollars: \$5 stays literal text.
       if (match.index > 0 && text[match.index - 1] === '\\') return;
 
-      const equation = (match[1] ?? match[2] ?? '').trim();
+      const equation = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? '').trim();
       if (!equation) return;
 
       const before = text.slice(0, match.index).replace(/\\\$/, '$');
       const after = text.slice(match.index + match[0].length);
-      const isBlock = match[1] !== undefined;
+      const isBlock = match[1] !== undefined || match[2] !== undefined;
 
       const replacement: LexicalNode[] = [];
       if (before) replacement.push($createTextNode(before));

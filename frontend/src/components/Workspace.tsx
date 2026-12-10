@@ -6,7 +6,8 @@ import { ChapterList } from './ChapterList';
 import { QuestionsPane } from './QuestionsPane';
 import { VisualViewer } from './VisualViewer';
 import { useDialog } from './ui/CustomUI';
-import { ArrowLeft, HelpCircle, Eye, Plus, BookOpen, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { KEPLER_LLM_TXT } from '../constants/llmTxt';
+import { ArrowLeft, HelpCircle, Eye, Plus, BookOpen, PanelLeftClose, PanelLeftOpen, Copy, Check } from 'lucide-react';
 
 interface WorkspaceProps {
   book: Book;
@@ -46,6 +47,24 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const { showPrompt, showConfirm } = useDialog();
   const [activeChapterIndex, setActiveChapterIndex] = useState<number>(initialChapterIndex);
   const [isChaptersOpen, setIsChaptersOpen] = useState<boolean>(true);
+  const [llmCopied, setLlmCopied] = useState(false);
+
+  const handleCopyLlmTxt = async () => {
+    try {
+      await navigator.clipboard.writeText(KEPLER_LLM_TXT);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = KEPLER_LLM_TXT;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setLlmCopied(true);
+    window.setTimeout(() => setLlmCopied(false), 2000);
+  };
   // Tree navigation stack for subpages
   const [subpageStack, setSubpageStack] = useState<Array<{ id: string; title: string; content: string }>>([]);
   const activeSubpage = subpageStack.length > 0 ? subpageStack[subpageStack.length - 1] : null;
@@ -428,6 +447,19 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             <div className="flex items-center justify-between border-b border-slate-800/50 p-3">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Chapters</span>
               <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleCopyLlmTxt}
+                  className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
+                    llmCopied
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200'
+                  }`}
+                  title="Copy Kepler llm.txt formatting guide to clipboard"
+                >
+                  {llmCopied ? <Check size={11} /> : <Copy size={11} />}
+                  <span>{llmCopied ? 'Copied!' : 'llm.txt'}</span>
+                </button>
                 <button
                   onClick={handleCreateChapter}
                   className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"

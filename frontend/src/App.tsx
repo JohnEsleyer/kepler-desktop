@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { VaultAPI } from './services/vaultBridge';
 import { Book, VaultScanResult, TabItem } from './types/vault';
 import { Bookshelf } from './components/Bookshelf';
@@ -9,6 +9,39 @@ import { BookSettingsModal } from './components/modals/BookSettingsModal';
 import { WorkspaceSettingsModal } from './components/modals/WorkspaceSettingsModal';
 import { DialogProvider, useDialog } from './components/ui/CustomUI';
 
+const TABS_STORAGE_KEY = 'kepler:open_tabs';
+const ACTIVE_TAB_STORAGE_KEY = 'kepler:active_tab_id';
+
+function loadPersistedTabs(): TabItem[] {
+  try {
+    const raw = localStorage.getItem(TABS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (t): t is TabItem =>
+        Boolean(t) &&
+        typeof t.id === 'string' &&
+        typeof t.bookId === 'string' &&
+        typeof t.bookPath === 'string' &&
+        typeof t.title === 'string' &&
+        typeof t.workspacePath === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+function loadPersistedActiveTabId(initialTabs: TabItem[]): string | null {
+  try {
+    const saved = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    if (saved && initialTabs.some((t) => t.id === saved)) {
+      return saved;
+    }
+  } catch {}
+  return null;
+}
+
 function AppContent() {
   const { showAlert, showConfirm } = useDialog();
   const [scanResult, setScanResult] = useState<VaultScanResult | null>(null);
@@ -16,8 +49,27 @@ function AppContent() {
 
   // Sidebar & Universal Tabs
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
-  const [tabs, setTabs] = useState<TabItem[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<TabItem[]>(() => loadPersistedTabs());
+  const [activeTabId, setActiveTabId] = useState<string | null>(() =>
+    loadPersistedActiveTabId(tabs)
+  );
+  const isInitialLoadRef = useRef(true);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(tabs));
+    } catch {}
+  }, [tabs]);
+
+  useEffect(() => {
+    try {
+      if (activeTabId) {
+        localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTabId);
+      } else {
+        localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+      }
+    } catch {}
+  }, [activeTabId]);
 
   // Keep opened books around so tabs remain usable while another workspace is
   // active in the sidebar.
@@ -39,7 +91,46 @@ function AppContent() {
   const loadVault = async () => {
     try {
       setLoading(true);
-      const res = await VaultAPI.scanVault();
+      let res = await VaultAPI.scanVault();
+      const scanForPrune = res;
+      const validWsPaths = new Set((res.workspaces || []).map((w) => w.path));
+
+      // Prune tabs whose workspace was removed or whose book in the active
+      // workspace was deleted.
+      setTabs((prev) => {
+        const cleaned = prev.filter((t) => {
+          if (t.workspacePath && !validWsPaths.has(t.workspacePath)) return false;
+          if (t.workspacePath === scanForPrune.vaultPath) {
+            return scanForPrune.books.some((b) => b.path === t.bookPath);
+          }
+          return true;
+        });
+        setActiveTabId((cur) => {
+          if (cur && !cleaned.some((t) => t.id === cur)) {
+            return cleaned.length > 0 ? cleaned[cleaned.length - 1].id : null;
+          }
+          return cur;
+        });
+        return cleaned;
+      });
+
+      // On startup only, if the persisted active tab belongs to another valid
+      // workspace, switch to that workspace before rendering it.
+      if (isInitialLoadRef.current) {
+        isInitialLoadRef.current = false;
+        const currentTabs = tabs;
+        const targetActiveId = activeTabId;
+        const activeRestored = currentTabs.find((t) => t.id === targetActiveId);
+        if (
+          activeRestored &&
+          activeRestored.workspacePath &&
+          activeRestored.workspacePath !== res.vaultPath &&
+          validWsPaths.has(activeRestored.workspacePath)
+        ) {
+          res = await VaultAPI.switchWorkspace(activeRestored.workspacePath);
+        }
+      }
+
       setScanResult(res);
       mergeBooksIntoCache(res.books);
     } catch (err) {

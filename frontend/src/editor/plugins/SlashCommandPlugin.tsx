@@ -312,6 +312,116 @@ export function SlashCommandPlugin({ defaultCodeLanguage = 'javascript' }: { def
         },
       },
       {
+        id: 'frac',
+        label: 'Math: Fraction',
+        description: 'Insert a KaTeX fraction a/b',
+        keywords: 'math fraction frac divide ratio',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([$createMathNode('\\frac{a}{b}', false)]);
+          }
+        },
+      },
+      {
+        id: 'integral',
+        label: 'Math: Integral',
+        description: 'Insert a definite integral',
+        keywords: 'math integral calculus int area',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([$createMathNode('\\int_{a}^{b} f(x)\\,\\dd x', false)]);
+          }
+        },
+      },
+      {
+        id: 'sum',
+        label: 'Math: Summation',
+        description: 'Insert a summation series',
+        keywords: 'math sum sigma series sequence',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([$createMathNode('\\sum_{i=1}^{n} x_i', false)]);
+          }
+        },
+      },
+      {
+        id: 'limit',
+        label: 'Math: Limit',
+        description: 'Insert a limit expression',
+        keywords: 'math limit calculus infinity',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([$createMathNode('\\lim_{x \\to \\infty} f(x)', false)]);
+          }
+        },
+      },
+      {
+        id: 'matrix',
+        label: 'Math: Matrix',
+        description: 'Insert a display pmatrix',
+        keywords: 'math matrix pmatrix linear algebra grid',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([
+              $createMathNode('\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}', true),
+            ]);
+          }
+        },
+      },
+      {
+        id: 'cases',
+        label: 'Math: Cases',
+        description: 'Insert a piecewise cases environment',
+        keywords: 'math cases piecewise function branch',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([
+              $createMathNode('\\begin{cases}\nx, & x \\ge 0 \\\\\n-x, & x < 0\n\\end{cases}', true),
+            ]);
+          }
+        },
+      },
+      {
+        id: 'aligned',
+        label: 'Math: Aligned',
+        description: 'Insert a multi-line aligned equation',
+        keywords: 'math aligned equation multiline align',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([
+              $createMathNode('\\begin{aligned}\na &= b + c \\\\\n  &= d\n\\end{aligned}', true),
+            ]);
+          }
+        },
+      },
+      {
+        id: 'braket',
+        label: 'Math: Bra-Ket',
+        description: 'Insert Dirac bra-ket notation',
+        keywords: 'math bra ket quantum dirac bracket',
+        icon: <Sigma size={15} />,
+        action: () => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([$createMathNode('\\braket{\\phi}{\\psi}', false)]);
+          }
+        },
+      },
+      {
         id: 'bullet',
         label: 'Bullet List',
         description: 'Standard bulleted list',

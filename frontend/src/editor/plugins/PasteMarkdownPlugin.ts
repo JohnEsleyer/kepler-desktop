@@ -33,6 +33,9 @@ export function PasteMarkdownPlugin({ transformers }: { transformers: any[] }) {
           /\|.+\|.+\|/m.test(text) ||
           /\$\$[\s\S]+?\$\$/.test(text) ||
           /\$[^$\n]+\$/.test(text) ||
+          /\\\([^\n]+?\\\)/.test(text) ||
+          /\\\[[\s\S]+?\\\]/.test(text) ||
+          /^```(?:math|latex|katex)/im.test(text) ||
           /\[([^\]]+)\]\(kepler-page:\/\/([a-zA-Z0-9_\-]+)\)/.test(text) ||
           /(\*\*|__)(.*?)\1/.test(text) ||
           /`[^`\n]+`/.test(text);
