@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Book } from '../types/vault';
 import { BookCard } from './BookCard';
-import { Folder, FolderOpen, Plus, RefreshCw, Download, ChevronLeft, ChevronRight, X, Tag as TagIcon, Check, Clock, Home } from 'lucide-react';
-import { SearchInput, BookshelfSkeleton } from './ui/CustomUI';
+import { Folder, FolderOpen, Plus, RefreshCw, Download, ChevronLeft, ChevronRight, X, Tag as TagIcon, Check, Clock, Home, ArrowUpDown } from 'lucide-react';
+import { SearchInput, BookshelfSkeleton, CustomSelect } from './ui/CustomUI';
 
 interface BookshelfProps {
   vaultPath: string;
@@ -16,7 +16,6 @@ interface BookshelfProps {
   onRefresh: () => void;
   onChangeVault: () => void;
   onSelectRoot: () => void;
-  onOpenTransfer: () => void;
   onCreateBook: () => void;
   onExportZip: () => void;
 }
@@ -296,16 +295,19 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
           >
             <Clock size={12} /> Recent
           </button>
-          <select
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as BookSortMode)}
-            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-[11px] font-medium text-slate-300 outline-none transition hover:bg-slate-800 focus:border-indigo-500"
-            title="Sort notebooks"
-          >
-            <option value="created">Newest</option>
-            <option value="recent">Recently Opened</option>
-            <option value="title">Title (A-Z)</option>
-          </select>
+          <div className="flex items-center gap-1.5">
+            <ArrowUpDown size={13} className="text-slate-500" />
+            <CustomSelect
+              value={sortMode}
+              onChange={(val) => setSortMode(val as BookSortMode)}
+              options={[
+                { value: 'created', label: 'Newest' },
+                { value: 'recent', label: 'Recently Opened' },
+                { value: 'title', label: 'Title (A-Z)' },
+              ]}
+              className="w-40 [&>button]:py-1.5 [&>button]:text-[11px]"
+            />
+          </div>
           <SearchInput
             value={search}
             onChange={setSearch}

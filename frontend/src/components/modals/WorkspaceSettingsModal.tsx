@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Search, Trash2, Settings, HardDrive, CheckCircle } from 'lucide-react';
+import { X, Search, Trash2, Settings, HardDrive, CheckCircle, ArrowRightLeft, Terminal } from 'lucide-react';
 import { VaultAPI } from '../../services/vaultBridge';
 import { useDialog } from '../ui/CustomUI';
 
@@ -8,6 +8,8 @@ interface WorkspaceSettingsModalProps {
   workspacePath: string;
   onClose: () => void;
   onRefreshWorkspace: () => void;
+  onOpenTransfer?: () => void;
+  onOpenActivityLogs?: () => void;
 }
 
 export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
@@ -15,6 +17,8 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   workspacePath,
   onClose,
   onRefreshWorkspace,
+  onOpenTransfer,
+  onOpenActivityLogs,
 }) => {
   const { showConfirm, showAlert } = useDialog();
   const [isScanning, setIsScanning] = useState(false);
@@ -119,6 +123,59 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Transfer State Section */}
+          {onOpenTransfer && (
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300">
+                  <ArrowRightLeft size={16} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-200">Transfer State Over LAN</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                    Send the entire workspace state directly to another Kepler device on your local network. The receiver's data is erased and replaced atomically.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenTransfer}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-600/35 hover:text-white"
+              >
+                <ArrowRightLeft size={13} />
+                <span>Transfer State</span>
+              </button>
+            </div>
+          )}
+
+          {/* Activity Logs Section */}
+          {onOpenActivityLogs && (
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-slate-300">
+                  <Terminal size={16} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-300">Activity Logs</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                    View terminal-style ADD and DELETE logs across workspaces, notebooks, and chapters.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenActivityLogs();
+                }}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 hover:text-white"
+              >
+                <Terminal size={13} />
+                <span>View Logs</span>
+              </button>
+            </div>
+          )}
 
           {/* Orphan Subpage Scanner Section */}
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">

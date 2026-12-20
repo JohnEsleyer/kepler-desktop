@@ -1,6 +1,6 @@
 import React from 'react';
 import { WorkspaceEntry } from '../../types/vault';
-import { Folder, FolderPlus, HardDrive, Layers, Trash2, ArrowRightLeft, Home } from 'lucide-react';
+import { Folder, FolderPlus, Layers, Trash2, Home } from 'lucide-react';
 
 interface WorkspaceSidebarProps {
   workspaces: WorkspaceEntry[];
@@ -12,7 +12,6 @@ interface WorkspaceSidebarProps {
   onDeleteWorkspace?: (path: string) => void;
   onCreateWorkspace: () => void;
   onChooseRoot: () => void;
-  onOpenTransfer: () => void;
   isOpen: boolean;
 }
 
@@ -25,14 +24,13 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onDeleteWorkspace,
   onCreateWorkspace,
   onChooseRoot,
-  onOpenTransfer,
   isOpen,
 }) => {
   if (!isOpen) return null;
 
   return (
-    <aside className="flex w-64 shrink-0 select-none flex-col justify-between border-r border-slate-800/80 bg-[#060913]">
-      <div className="min-h-0">
+    <aside className="flex w-64 shrink-0 select-none flex-col border-r border-slate-800/80 bg-[#060913]">
+      <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center justify-between border-b border-slate-800/70 p-3.5">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400">
             <Layers size={14} className="text-indigo-400" />
@@ -72,7 +70,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           </div>
         </div>
 
-        <div className="max-h-[calc(100vh-140px)] space-y-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
           {workspaces.map((ws) => {
             const isActive = ws.path === activeWorkspace;
             return (
@@ -147,22 +145,6 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               )}
             </div>
           )}
-        </div>
-      </div>
-
-      <div className="border-t border-slate-800/80 bg-slate-900/30 p-3">
-        <button
-          onClick={onOpenTransfer}
-          className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-600/15 px-2.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-600/25"
-          title="Transfer state over local network"
-        >
-          <ArrowRightLeft size={13} /> Transfer State
-        </button>
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <HardDrive size={14} className="text-slate-500" />
-          <span className="truncate font-mono text-[10px] text-slate-500">
-            {rootName ? `Root: ${rootName}` : 'CLI: kepler <root-path>'}
-          </span>
         </div>
       </div>
     </aside>

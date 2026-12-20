@@ -25,6 +25,8 @@ export interface BookMeta {
     "isPinned": boolean;
     "createdAt": number;
     "updatedAt": number;
+    "lastOpenedAt"?: number;
+    "chapterDefaultViews"?: { [_ in string]?: string } | null;
 }
 
 export interface Chapter {
@@ -34,6 +36,19 @@ export interface Chapter {
     "title": string;
     "content": string;
     "position": number;
+}
+
+/**
+ * DeviceInfo describes a Kepler device visible on the local network.
+ */
+export interface DeviceInfo {
+    "id": string;
+    "name": string;
+    "platform": string;
+    "rootName": string;
+    "address": string;
+    "port": number;
+    "version": string;
 }
 
 export interface OrphanSubpageResult {
@@ -57,8 +72,22 @@ export interface Subpage {
     "content": string;
 }
 
+/**
+ * TransferResult reports the outcome of a LAN state transfer.
+ */
+export interface TransferResult {
+    "success": boolean;
+    "message": string;
+    "targetName": string;
+    "targetRootName": string;
+    "files": number;
+    "bytes": number;
+}
+
 export interface VaultScanResult {
     "vaultPath": string;
+    "rootPath": string;
+    "rootName": string;
     "books": Book[] | null;
     "tags": string[] | null;
     "workspaces": WorkspaceEntry[] | null;

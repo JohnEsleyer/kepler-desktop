@@ -110,6 +110,12 @@ export const VaultAPI = {
   exportVaultZip: async (): Promise<string> => {
     return (await Call.ByName('changeme/services.VaultService.ExportVaultZip')) as string;
   },
+  getActivityLogs: async (): Promise<string[]> => {
+    return (await Call.ByName('changeme/services.VaultService.GetActivityLogs')) as string[];
+  },
+  clearActivityLogs: async (): Promise<void> => {
+    await Call.ByName('changeme/services.VaultService.ClearActivityLogs');
+  },
 };
 
 export interface DiscoveredDevice {

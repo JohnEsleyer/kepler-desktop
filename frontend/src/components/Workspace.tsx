@@ -43,7 +43,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   initialChapterIndex = 0,
   onChapterChange,
 }) => {
-  const { showPrompt, showConfirm } = useDialog();
+  const { showPrompt, showConfirm, showAlert } = useDialog();
   const [activeChapterIndex, setActiveChapterIndex] = useState<number>(initialChapterIndex);
   const [isChaptersOpen, setIsChaptersOpen] = useState<boolean>(true);
   // Tree navigation stack for subpages
@@ -189,17 +189,17 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     setRightDrawerMode(nextView === 'companion_full' || hasVisual ? 'visual' : 'none');
   };
 
-  const persistDefaultView = async (fileName: string, mode: ChapterViewMode): Promise<boolean> => {
+  const persistDefaultView = async (fileName: string, mode: ChapterViewMode): Promise<string | null> => {
     try {
       await VaultAPI.setChapterDefaultView(book.path, fileName, mode);
       book.meta.chapterDefaultViews = {
         ...(book.meta.chapterDefaultViews || {}),
         [fileName]: mode,
       };
-      return true;
+      return null;
     } catch (e) {
       console.error('Failed to save chapter default view:', e);
-      return false;
+      return e instanceof Error ? e.message : String(e ?? 'Unknown error');
     }
   };
 
@@ -216,10 +216,15 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const handleSaveDefaultView = async () => {
     if (!activeChapter) return;
-    const ok = await persistDefaultView(activeChapter.fileName, viewMode);
-    if (ok) {
+    const error = await persistDefaultView(activeChapter.fileName, viewMode);
+    if (!error) {
       setDefaultSavedFlash(true);
-      window.setTimeout(() => setDefaultSavedFlash(false), 1800);
+      window.setTimeout(() => setDefaultSavedFlash(false), 2200);
+    } else {
+      await showAlert(
+        'Save Failed',
+        `Could not save this chapter's default view.\n\n${error}\n\nMake sure the notebook folder is writable and try again.`
+      );
     }
   };
 
@@ -462,7 +467,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             title="Save current view as default for this chapter"
           >
             {defaultSavedFlash ? <Check size={12} /> : <Pin size={12} />}
-            <span className="hidden xl:inline">{defaultSavedFlash ? 'Saved' : 'Pin default'}</span>
+            <span>{defaultSavedFlash ? 'Default Saved' : 'Pin default'}</span>
           </button>
 
           <button

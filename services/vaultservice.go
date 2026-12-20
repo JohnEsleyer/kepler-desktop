@@ -27,6 +27,8 @@ type VaultService struct {
 	savedWorkspaces []string // legacy workspaces.json entries (migration only)
 	configDir       string
 	mu              sync.RWMutex
+	appMu           sync.RWMutex
+	logMu           sync.Mutex
 }
 
 func NewVaultService() *VaultService {
@@ -38,9 +40,9 @@ func NewVaultService() *VaultService {
 }
 
 func (s *VaultService) SetApp(app *application.App) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.appMu.Lock()
 	s.app = app
+	s.appMu.Unlock()
 }
 
 func (s *VaultService) GetActiveVault() string {
@@ -134,6 +136,92 @@ func (s *VaultService) persistRootConfig() {
 	cfg := rootConfig{RootPath: s.rootPath, ActiveWorkspace: s.activePath}
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	_ = os.WriteFile(s.rootConfigPath(), data, 0644)
+}
+
+// ------------------------------------------------------------- activity logs
+
+func (s *VaultService) activityLogPath() string {
+	return filepath.Join(s.configDir, "activity_logs.txt")
+}
+
+func (s *VaultService) bookLogPrefix(bookPath string) string {
+	wsName := filepath.Base(filepath.Dir(bookPath))
+	bookTitle := filepath.Base(bookPath)
+	if raw, err := os.ReadFile(filepath.Join(bookPath, "book.json")); err == nil {
+		var meta BookMeta
+		if json.Unmarshal(raw, &meta) == nil && strings.TrimSpace(meta.Title) != "" {
+			bookTitle = strings.TrimSpace(meta.Title)
+		}
+	}
+	return wsName + "/" + bookTitle
+}
+
+func (s *VaultService) appendActivityLog(action, targetPath string) {
+	action = strings.ToUpper(strings.TrimSpace(action))
+	if action != "ADD" && action != "DELETE" {
+		return
+	}
+	cleanPath := strings.Trim(
+		strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(targetPath)),
+		"/",
+	)
+	if cleanPath == "" {
+		return
+	}
+
+	line := fmt.Sprintf("- %s - %s", action, cleanPath)
+
+	s.logMu.Lock()
+	logPath := s.activityLogPath()
+	_ = os.MkdirAll(filepath.Dir(logPath), 0755)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err == nil {
+		_, _ = f.WriteString(line + "\n")
+		_ = f.Close()
+	}
+	s.logMu.Unlock()
+
+	s.appMu.RLock()
+	app := s.app
+	s.appMu.RUnlock()
+	if app != nil {
+		app.Event.Emit("activity:logged", line)
+	}
+}
+
+// GetActivityLogs returns the plain-text activity log, oldest first.
+func (s *VaultService) GetActivityLogs() ([]string, error) {
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+
+	data, err := os.ReadFile(s.activityLogPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+
+	rawLines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, l := range rawLines {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines, nil
+}
+
+// ClearActivityLogs removes all recorded activity log entries.
+func (s *VaultService) ClearActivityLogs() error {
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+
+	err := os.Remove(s.activityLogPath())
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // workspacePathUnderRoot validates that candidate is a direct, non-hidden
@@ -501,6 +589,7 @@ func (s *VaultService) CreateWorkspace(name string) (*VaultScanResult, error) {
 	s.activePath = dir
 	s.persistRootConfig()
 	s.mu.Unlock()
+	s.appendActivityLog("ADD", cleanName)
 	return s.ScanVault()
 }
 
@@ -521,6 +610,7 @@ func (s *VaultService) DeleteWorkspace(dir string) (*VaultScanResult, error) {
 	}
 	s.persistRootConfig()
 	s.mu.Unlock()
+	s.appendActivityLog("DELETE", filepath.Base(cleanTarget))
 	return s.ScanVault()
 }
 
@@ -874,11 +964,8 @@ func (s *VaultService) SetChapterDefaultView(bookPath, fileName, view string) er
 	if meta.ChapterDefaultViews == nil {
 		meta.ChapterDefaultViews = map[string]string{}
 	}
-	if view == "split" {
-		delete(meta.ChapterDefaultViews, fileName)
-	} else {
-		meta.ChapterDefaultViews[fileName] = view
-	}
+	meta.ChapterDefaultViews[fileName] = view
+	meta.UpdatedAt = time.Now().UnixMilli()
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err
@@ -999,6 +1086,7 @@ func (s *VaultService) CreateBook(title, description, tags, preset string, showT
 	ch1 := fmt.Sprintf("# %s\n\nWelcome to your new interactive notebook.", title)
 	_ = os.WriteFile(filepath.Join(chaptersDir, fileName), []byte(ch1), 0644)
 
+	s.appendActivityLog("ADD", filepath.Base(root)+"/"+title)
 	return bookDir, nil
 }
 
@@ -1043,15 +1131,26 @@ func (s *VaultService) CreateChapter(bookPath, title string) (string, error) {
 	body := fmt.Sprintf("# %s\n\nWrite your thoughts, formulas, or code snippets here...", title)
 
 	err := os.WriteFile(filepath.Join(chaptersDir, fileName), []byte(body), 0644)
+	if err == nil {
+		s.appendActivityLog("ADD", s.bookLogPrefix(bookPath)+"/"+title)
+	}
 	return fileName, err
 }
 
 func (s *VaultService) DeleteChapter(bookPath, fileName string) error {
 	chFile := filepath.Join(bookPath, "chapters", fileName)
 	rootFile := filepath.Join(bookPath, fileName)
+	chapterTitle := extractTitle("", fileName, 0)
+	if data, readErr := os.ReadFile(chFile); readErr == nil {
+		chapterTitle = extractTitle(string(data), fileName, 0)
+	} else if data, readErr := os.ReadFile(rootFile); readErr == nil {
+		chapterTitle = extractTitle(string(data), fileName, 0)
+	}
+	prefix := s.bookLogPrefix(bookPath)
 	err1 := os.Remove(chFile)
 	err2 := os.Remove(rootFile)
 	if err1 == nil || err2 == nil {
+		s.appendActivityLog("DELETE", prefix+"/"+chapterTitle)
 		return nil
 	}
 	return err1
@@ -1112,6 +1211,7 @@ func (s *VaultService) CreateSubpage(bookPath, initialTitle string) (Subpage, er
 	if err != nil {
 		return Subpage{}, err
 	}
+	s.appendActivityLog("ADD", s.bookLogPrefix(bookPath)+"/"+title)
 
 	return Subpage{
 		ID:       id,
@@ -1147,7 +1247,16 @@ func (s *VaultService) GetSubpage(bookPath, subpageID string) (Subpage, error) {
 
 func (s *VaultService) DeleteSubpage(bookPath, subpageID string) error {
 	dest := filepath.Join(bookPath, "subpages", subpageID+".md")
-	return os.Remove(dest)
+	subTitle := subpageID
+	if data, readErr := os.ReadFile(dest); readErr == nil {
+		subTitle = extractTitle(string(data), subpageID, 0)
+	}
+	prefix := s.bookLogPrefix(bookPath)
+	if err := os.Remove(dest); err != nil {
+		return err
+	}
+	s.appendActivityLog("DELETE", prefix+"/"+subTitle)
+	return nil
 }
 
 type OrphanSubpageResult struct {
@@ -1252,21 +1361,70 @@ func (s *VaultService) ScanOrphanSubpages(bookPath string) ([]Subpage, error) {
 
 func (s *VaultService) SaveQuestions(bookPath string, questionsJSON string) error {
 	dest := filepath.Join(bookPath, "questions.json")
-	return os.WriteFile(dest, []byte(questionsJSON), 0644)
+
+	var oldQs, newQs []Question
+	if oldRaw, err := os.ReadFile(dest); err == nil {
+		_ = json.Unmarshal(oldRaw, &oldQs)
+	}
+	_ = json.Unmarshal([]byte(questionsJSON), &newQs)
+
+	if err := os.WriteFile(dest, []byte(questionsJSON), 0644); err != nil {
+		return err
+	}
+
+	oldByID := make(map[string]Question, len(oldQs))
+	for _, q := range oldQs {
+		oldByID[q.ID] = q
+	}
+	newByID := make(map[string]Question, len(newQs))
+	for _, q := range newQs {
+		newByID[q.ID] = q
+	}
+
+	prefix := s.bookLogPrefix(bookPath)
+	for _, q := range newQs {
+		if _, existed := oldByID[q.ID]; !existed {
+			s.appendActivityLog("ADD", prefix+"/"+q.Title)
+		}
+	}
+	for _, q := range oldQs {
+		if _, stillExists := newByID[q.ID]; !stillExists {
+			s.appendActivityLog("DELETE", prefix+"/"+q.Title)
+		}
+	}
+	return nil
 }
 
 func (s *VaultService) SaveVisual(bookPath, fileName, content string) error {
 	visDir := filepath.Join(bookPath, "visuals")
 	_ = os.MkdirAll(visDir, 0755)
-	return os.WriteFile(filepath.Join(visDir, fileName), []byte(content), 0644)
+	dest := filepath.Join(visDir, fileName)
+	_, statErr := os.Stat(dest)
+	isNew := os.IsNotExist(statErr)
+	if err := os.WriteFile(dest, []byte(content), 0644); err != nil {
+		return err
+	}
+	if isNew {
+		s.appendActivityLog("ADD", s.bookLogPrefix(bookPath)+"/"+fileName)
+	}
+	return nil
 }
 
 func (s *VaultService) DeleteVisual(bookPath, fileName string) error {
-	return os.Remove(filepath.Join(bookPath, "visuals", fileName))
+	if err := os.Remove(filepath.Join(bookPath, "visuals", fileName)); err != nil {
+		return err
+	}
+	s.appendActivityLog("DELETE", s.bookLogPrefix(bookPath)+"/"+fileName)
+	return nil
 }
 
 func (s *VaultService) DeleteBook(bookPath string) error {
-	return os.RemoveAll(bookPath)
+	prefix := s.bookLogPrefix(bookPath)
+	if err := os.RemoveAll(bookPath); err != nil {
+		return err
+	}
+	s.appendActivityLog("DELETE", prefix)
+	return nil
 }
 
 func (s *VaultService) ExportVaultZip() (string, error) {

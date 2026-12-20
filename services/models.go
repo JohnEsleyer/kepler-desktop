@@ -1,5 +1,80 @@
 package services
 
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// flexibleInt64 decodes JSON integer fields that may have been written as
+// floating-point numbers or in scientific notation (e.g. 1.794569634072E12,
+// as Gson on Android can produce), as well as quoted integers.
+type flexibleInt64 int64
+
+func (f *flexibleInt64) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		if unquoted, err := strconv.Unquote(s); err == nil {
+			s = strings.TrimSpace(unquoted)
+		}
+	}
+	if s == "" {
+		*f = 0
+		return nil
+	}
+	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+		*f = flexibleInt64(i)
+		return nil
+	}
+	if fl, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(fl) && !math.IsInf(fl, 0) {
+		*f = flexibleInt64(math.Round(fl))
+		return nil
+	}
+	return fmt.Errorf("invalid integer value %q", string(data))
+}
+
+func (m *BookMeta) UnmarshalJSON(data []byte) error {
+	type bookMetaAlias struct {
+		ID                  string            `json:"id"`
+		Title               string            `json:"title"`
+		Description         string            `json:"description"`
+		CoverPreset         string            `json:"coverPreset"`
+		CoverImage          *string           `json:"coverImage"`
+		ShowTitleOnCover    bool              `json:"showTitleOnCover"`
+		Tags                []string          `json:"tags"`
+		IsPinned            bool              `json:"isPinned"`
+		CreatedAt           flexibleInt64     `json:"createdAt"`
+		UpdatedAt           flexibleInt64     `json:"updatedAt"`
+		LastOpenedAt        flexibleInt64     `json:"lastOpenedAt"`
+		ChapterDefaultViews map[string]string `json:"chapterDefaultViews"`
+	}
+	var alias bookMetaAlias
+	if err := json.Unmarshal(data, &alias); err != nil {
+		return err
+	}
+	*m = BookMeta{
+		ID:                  alias.ID,
+		Title:               alias.Title,
+		Description:         alias.Description,
+		CoverPreset:         alias.CoverPreset,
+		CoverImage:          alias.CoverImage,
+		ShowTitleOnCover:    alias.ShowTitleOnCover,
+		Tags:                alias.Tags,
+		IsPinned:            alias.IsPinned,
+		CreatedAt:           int64(alias.CreatedAt),
+		UpdatedAt:           int64(alias.UpdatedAt),
+		LastOpenedAt:        int64(alias.LastOpenedAt),
+		ChapterDefaultViews: alias.ChapterDefaultViews,
+	}
+	return nil
+}
+
 type BookMeta struct {
 	ID                  string            `json:"id"`
 	Title               string            `json:"title"`

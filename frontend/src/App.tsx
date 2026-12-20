@@ -7,6 +7,7 @@ import { WorkspaceSidebar } from './components/navigation/WorkspaceSidebar';
 import { UniversalTabBar } from './components/navigation/UniversalTabBar';
 import { BookSettingsModal } from './components/modals/BookSettingsModal';
 import { WorkspaceSettingsModal } from './components/modals/WorkspaceSettingsModal';
+import { ActivityLogsPage } from './components/ActivityLogsPage';
 import { DialogProvider, useDialog } from './components/ui/CustomUI';
 import { DeviceTransferModal } from './components/modals/DeviceTransferModal';
 import { Events } from '@wailsio/runtime';
@@ -82,6 +83,7 @@ function AppContent() {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isWorkspaceSettingsOpen, setIsWorkspaceSettingsOpen] = useState<boolean>(false);
   const [isTransferOpen, setIsTransferOpen] = useState<boolean>(false);
+  const [isActivityLogsOpen, setIsActivityLogsOpen] = useState<boolean>(false);
 
   const mergeBooksIntoCache = (books: Book[]) => {
     setBookCache((prev) => {
@@ -171,6 +173,7 @@ function AppContent() {
   const handleSwitchWorkspace = async (path: string) => {
     // Instantly navigate back to the main screen (books list)
     setActiveTabId(null);
+    setIsActivityLogsOpen(false);
     if (scanResult?.vaultPath === path) return;
     try {
       setLoading(true);
@@ -326,6 +329,7 @@ function AppContent() {
   };
 
   const handleSelectTab = async (tabId: string) => {
+    setIsActivityLogsOpen(false);
     const tab = tabs.find((t) => t.id === tabId);
     if (tab && scanResult && tab.workspacePath && tab.workspacePath !== scanResult.vaultPath) {
       try {
@@ -437,7 +441,10 @@ function AppContent() {
         onSelectTab={handleSelectTab}
         onCloseTab={handleCloseTab}
         onCloseAllTabs={handleClearAllTabs}
-        onHomeClick={() => setActiveTabId(null)}
+        onHomeClick={() => {
+          setIsActivityLogsOpen(false);
+          setActiveTabId(null);
+        }}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         onOpenWorkspaceSettings={() => setIsWorkspaceSettingsOpen(true)}
         isSidebarOpen={isSidebarOpen}
@@ -458,13 +465,14 @@ function AppContent() {
           onDeleteWorkspace={handleDeleteWorkspace}
           onCreateWorkspace={handleCreateWorkspace}
           onChooseRoot={handleSelectRoot}
-          onOpenTransfer={() => setIsTransferOpen(true)}
           isOpen={isSidebarOpen}
         />
 
         {/* Content Area: Active Book Workspace or Bookshelf with smooth fade transition */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {activeBook ? (
+          {isActivityLogsOpen ? (
+            <ActivityLogsPage onBack={() => setIsActivityLogsOpen(false)} />
+          ) : activeBook ? (
             <div className="flex h-full w-full flex-col animate-fade-in">
               <Workspace
                 key={activeBook.meta.id}
@@ -496,7 +504,6 @@ function AppContent() {
               onRefresh={loadVault}
               onChangeVault={handleOpenFolder}
               onSelectRoot={handleSelectRoot}
-              onOpenTransfer={() => setIsTransferOpen(true)}
               onCreateBook={() => {
                 if (!scanResult?.vaultPath) {
                   showAlert('Workspace Required', 'Create or select a workspace under your root directory before creating a notebook.');
@@ -556,6 +563,11 @@ function AppContent() {
         workspacePath={scanResult?.vaultPath || ''}
         onClose={() => setIsWorkspaceSettingsOpen(false)}
         onRefreshWorkspace={loadVault}
+        onOpenTransfer={() => {
+          setIsWorkspaceSettingsOpen(false);
+          setIsTransferOpen(true);
+        }}
+        onOpenActivityLogs={() => setIsActivityLogsOpen(true)}
       />
 
       <DeviceTransferModal

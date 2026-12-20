@@ -13,10 +13,25 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function ChooseRootFolder(): $CancellablePromise<string> {
+    return $Call.ByID(1083730264);
+}
+
 export function ChooseVaultFolder(): $CancellablePromise<string> {
     return $Call.ByID(917244012);
 }
 
+/**
+ * ClearActivityLogs removes all recorded activity log entries.
+ */
+export function ClearActivityLogs(): $CancellablePromise<void> {
+    return $Call.ByID(174909504);
+}
+
+/**
+ * CloseWorkspace is retained for compatibility; under the root-directory
+ * model all subfolders are always visible, so closing only switches away.
+ */
 export function CloseWorkspace(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(2235951436, dir);
 }
@@ -31,6 +46,14 @@ export function CreateChapter(bookPath: string, title: string): $CancellableProm
 
 export function CreateSubpage(bookPath: string, initialTitle: string): $CancellablePromise<$models.Subpage> {
     return $Call.ByID(1096248954, bookPath, initialTitle);
+}
+
+/**
+ * CreateWorkspace creates a new workspace folder directly under the root.
+ * A root directory must be selected first.
+ */
+export function CreateWorkspace(name: string): $CancellablePromise<$models.VaultScanResult | null> {
+    return $Call.ByID(3496678170, name);
 }
 
 export function DeleteBook(bookPath: string): $CancellablePromise<void> {
@@ -50,8 +73,7 @@ export function DeleteVisual(bookPath: string, fileName: string): $CancellablePr
 }
 
 /**
- * DeleteWorkspace permanently removes a workspace directory from disk and
- * prunes it from the saved workspaces list.
+ * DeleteWorkspace permanently removes a workspace folder under the root.
  */
 export function DeleteWorkspace(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(710407791, dir);
@@ -65,12 +87,41 @@ export function GetActiveVault(): $CancellablePromise<string> {
     return $Call.ByID(2747271455);
 }
 
+/**
+ * GetActivityLogs returns the plain-text activity log, oldest first.
+ */
+export function GetActivityLogs(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2078710561);
+}
+
+/**
+ * GetRootDirectory returns the configured root directory.
+ */
+export function GetRootDirectory(): $CancellablePromise<string> {
+    return $Call.ByID(98073102);
+}
+
+/**
+ * GetRootName returns the basename of the configured root directory.
+ */
+export function GetRootName(): $CancellablePromise<string> {
+    return $Call.ByID(4022319636);
+}
+
 export function GetSubpage(bookPath: string, subpageID: string): $CancellablePromise<$models.Subpage> {
     return $Call.ByID(3033254676, bookPath, subpageID);
 }
 
 export function OpenTerminalPath(targetPath: string): $CancellablePromise<string> {
     return $Call.ByID(1134889962, targetPath);
+}
+
+/**
+ * ReloadAfterSync revalidates the root/active workspace after a LAN transfer
+ * has atomically replaced the root directory contents.
+ */
+export function ReloadAfterSync(): $CancellablePromise<$models.VaultScanResult | null> {
+    return $Call.ByID(441481649);
 }
 
 export function ReorderChapters(bookPath: string, fileNames: string[] | null): $CancellablePromise<void> {
@@ -109,8 +160,31 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
     return $Call.ByID(1430903802, app);
 }
 
+/**
+ * SetChapterDefaultView persists the default view mode for a chapter in
+ * book.json (chapterDefaultViews[fileName]).
+ */
+export function SetChapterDefaultView(bookPath: string, fileName: string, view: string): $CancellablePromise<void> {
+    return $Call.ByID(335155704, bookPath, fileName, view);
+}
+
+/**
+ * SetRootDirectory sets (and creates if needed) the root directory. Every
+ * non-hidden subfolder under it is automatically a workspace.
+ */
+export function SetRootDirectory(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
+    return $Call.ByID(2793409010, dir);
+}
+
 export function SwitchWorkspace(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(1847686678, dir);
+}
+
+/**
+ * TouchBookOpened records the last-opened timestamp in book.json.
+ */
+export function TouchBookOpened(bookPath: string): $CancellablePromise<void> {
+    return $Call.ByID(3813514196, bookPath);
 }
 
 export function UpdateBookMeta(bookPath: string, meta: $models.BookMeta): $CancellablePromise<void> {
