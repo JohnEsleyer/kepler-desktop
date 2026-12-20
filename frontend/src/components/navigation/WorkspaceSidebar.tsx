@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { WorkspaceEntry } from '../../types/vault';
 import { Folder, FolderPlus, Layers, Trash2, Home } from 'lucide-react';
+import { SearchInput } from '../ui/CustomUI';
 
 interface WorkspaceSidebarProps {
   workspaces: WorkspaceEntry[];
@@ -26,6 +27,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onChooseRoot,
   isOpen,
 }) => {
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const filteredWorkspaces = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return workspaces;
+    return workspaces.filter((ws) => ws.name.toLowerCase().includes(q));
+  }, [workspaces, searchQuery]);
+
   if (!isOpen) return null;
 
   return (
@@ -70,8 +79,18 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           </div>
         </div>
 
+        {/* Workspace search */}
+        <div className="border-b border-slate-800/60 px-2.5 py-2">
+          <SearchInput
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search workspaces..."
+            className="w-full"
+          />
+        </div>
+
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-          {workspaces.map((ws) => {
+          {filteredWorkspaces.map((ws) => {
             const isActive = ws.path === activeWorkspace;
             return (
               <div
@@ -113,6 +132,19 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             );
           })}
 
+          {workspaces.length > 0 && filteredWorkspaces.length === 0 && (
+            <div className="flex flex-col items-center justify-center px-3 py-6 text-center">
+              <p className="text-xs font-semibold text-slate-400">No matching workspaces</p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="mt-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-indigo-300 transition hover:bg-slate-700 hover:text-indigo-200"
+              >
+                Clear search
+              </button>
+            </div>
+          )}
+
           {workspaces.length === 0 && (
             <div className="flex flex-col items-center justify-center px-3 py-8 text-center">
               <FolderPlus size={24} className="mb-2 text-slate-600" />
@@ -120,7 +152,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <>
                   <p className="text-xs font-semibold text-slate-400">No workspaces yet</p>
                   <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                    Every non-hidden subfolder in your root becomes a workspace. Create one or add a folder to the root.
+                    Create a workspace folder or add one to the root.
                   </p>
                   <button
                     onClick={onCreateWorkspace}
