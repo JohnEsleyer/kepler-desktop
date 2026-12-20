@@ -13,7 +13,7 @@ import {
 } from 'lexical';
 import { $createHeadingNode, $createQuoteNode } from '@lexical/rich-text';
 import { $createCodeNode, $isCodeNode } from '@lexical/code';
-import { INSERT_UNORDERED_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND } from '@lexical/list';
+import { INSERT_UNORDERED_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_CHECK_LIST_COMMAND } from '@lexical/list';
 import { $setBlocksType } from '@lexical/selection';
 import { $createHorizontalRuleNode } from '@lexical/react/LexicalHorizontalRuleNode';
 import {
@@ -24,6 +24,7 @@ import {
   Quote,
   List,
   ListOrdered,
+  ListChecks,
   Calculator,
   Sigma,
   FileText,
@@ -93,6 +94,20 @@ export function SlashCommandPlugin({ defaultCodeLanguage = 'javascript' }: { def
           if ($isRangeSelection(selection)) {
             $setBlocksType(selection, () => $createHeadingNode('h3'));
           }
+        },
+      },
+      {
+        id: 'checkbox',
+        label: 'Checklist (/checkbox)',
+        description: 'Insert a to-do checkbox list item',
+        keywords: 'checkbox check todo task list checklist to-do',
+        icon: <ListChecks size={15} className="text-emerald-400" />,
+        action: (editor) => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            $setBlocksType(selection, () => $createParagraphNode());
+          }
+          editor.dispatchCommand(INSERT_CHECK_LIST_COMMAND, undefined);
         },
       },
       {

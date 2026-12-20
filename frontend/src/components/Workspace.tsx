@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Book, Chapter } from '../types/vault';
+import { Book, Chapter, ChapterViewMode } from '../types/vault';
 import { LexicalMarkdownEditor } from '../editor/LexicalEditor';
 import { VaultAPI } from '../services/vaultBridge';
 import { ChapterList } from './ChapterList';
 import { QuestionsPane } from './QuestionsPane';
 import { VisualViewer } from './VisualViewer';
 import { useDialog } from './ui/CustomUI';
-import { KEPLER_LLM_TXT } from '../constants/llmTxt';
-import { ArrowLeft, HelpCircle, Eye, Plus, BookOpen, PanelLeftClose, PanelLeftOpen, Copy, Check } from 'lucide-react';
+import { ArrowLeft, HelpCircle, Eye, Plus, BookOpen, PanelLeftClose, PanelLeftOpen, Pin, Check, Columns2, Maximize2 } from 'lucide-react';
 
 interface WorkspaceProps {
   book: Book;
@@ -47,24 +46,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const { showPrompt, showConfirm } = useDialog();
   const [activeChapterIndex, setActiveChapterIndex] = useState<number>(initialChapterIndex);
   const [isChaptersOpen, setIsChaptersOpen] = useState<boolean>(true);
-  const [llmCopied, setLlmCopied] = useState(false);
-
-  const handleCopyLlmTxt = async () => {
-    try {
-      await navigator.clipboard.writeText(KEPLER_LLM_TXT);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = KEPLER_LLM_TXT;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    setLlmCopied(true);
-    window.setTimeout(() => setLlmCopied(false), 2000);
-  };
   // Tree navigation stack for subpages
   const [subpageStack, setSubpageStack] = useState<Array<{ id: string; title: string; content: string }>>([]);
   const activeSubpage = subpageStack.length > 0 ? subpageStack[subpageStack.length - 1] : null;
@@ -75,6 +56,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     const hasInitialVisual = book.visuals.some((v) => v.assignedChapter === initialChapterIndex + 1);
     return hasInitialVisual ? 'visual' : 'none';
   });
+
+  // Per-chapter view mode: editor only, split editor + companion, or full companion.
+  const getDefaultViewForChapter = (ch?: Chapter): ChapterViewMode => {
+    if (!ch) return 'split';
+    const saved = book.meta.chapterDefaultViews?.[ch.fileName];
+    if (saved === 'editor_full' || saved === 'split' || saved === 'companion_full') return saved;
+    return 'split';
+  };
+  const [viewMode, setViewMode] = useState<ChapterViewMode>(() =>
+    getDefaultViewForChapter(book.chapters[initialChapterIndex])
+  );
+  const [defaultSavedFlash, setDefaultSavedFlash] = useState<boolean>(false);
 
   // Draggable drawer width state (expand / minimize)
   const [drawerWidth, setDrawerWidth] = useState<number>(420);
@@ -189,6 +182,45 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const selectChapter = (index: number) => {
     setActiveChapterIndex(index);
     onChapterChange?.(index);
+    const nextChapter = book.chapters[index];
+    const nextView = getDefaultViewForChapter(nextChapter);
+    setViewMode(nextView);
+    const hasVisual = book.visuals.some((v) => v.assignedChapter === index + 1);
+    setRightDrawerMode(nextView === 'companion_full' || hasVisual ? 'visual' : 'none');
+  };
+
+  const persistDefaultView = async (fileName: string, mode: ChapterViewMode): Promise<boolean> => {
+    try {
+      await VaultAPI.setChapterDefaultView(book.path, fileName, mode);
+      book.meta.chapterDefaultViews = {
+        ...(book.meta.chapterDefaultViews || {}),
+        [fileName]: mode,
+      };
+      return true;
+    } catch (e) {
+      console.error('Failed to save chapter default view:', e);
+      return false;
+    }
+  };
+
+  const handleSetViewMode = (mode: ChapterViewMode) => {
+    setViewMode(mode);
+    if (mode === 'companion_full' || (mode === 'split' && matchedVisual)) {
+      setRightDrawerMode('visual');
+    }
+    // Persist the chosen view as this chapter's default immediately.
+    if (activeChapter) {
+      void persistDefaultView(activeChapter.fileName, mode);
+    }
+  };
+
+  const handleSaveDefaultView = async () => {
+    if (!activeChapter) return;
+    const ok = await persistDefaultView(activeChapter.fileName, viewMode);
+    if (ok) {
+      setDefaultSavedFlash(true);
+      window.setTimeout(() => setDefaultSavedFlash(false), 1800);
+    }
   };
 
   const handleSaveNotes = async (targetFileName: string, updatedMarkdown: string) => {
@@ -396,6 +428,43 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
         {/* View toggles */}
         <div className="flex items-center gap-1.5">
+          <div className="flex items-center rounded-lg border border-slate-800 bg-[#060913] p-0.5">
+            {([
+              { id: 'editor_full' as ChapterViewMode, label: 'Editor', icon: <BookOpen size={12} />, title: 'Editor Full' },
+              { id: 'split' as ChapterViewMode, label: 'Split', icon: <Columns2 size={12} />, title: 'Split View' },
+              { id: 'companion_full' as ChapterViewMode, label: 'Companion', icon: <Maximize2 size={12} />, title: 'Full Companion (HTML view)' },
+            ]).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => handleSetViewMode(m.id)}
+                title={m.title}
+                className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                  viewMode === m.id
+                    ? 'bg-indigo-600/30 text-indigo-200 shadow-sm'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {m.icon}
+                <span className="hidden lg:inline">{m.label}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveDefaultView}
+            disabled={!activeChapter}
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+              defaultSavedFlash
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-800 bg-[#060913] text-slate-400 hover:bg-slate-800 hover:text-white'
+            }`}
+            title="Save current view as default for this chapter"
+          >
+            {defaultSavedFlash ? <Check size={12} /> : <Pin size={12} />}
+            <span className="hidden xl:inline">{defaultSavedFlash ? 'Saved' : 'Pin default'}</span>
+          </button>
+
           <button
             onClick={() => setIsChaptersOpen(!isChaptersOpen)}
             className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
@@ -448,19 +517,6 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Chapters</span>
               <div className="flex items-center gap-1">
                 <button
-                  type="button"
-                  onClick={handleCopyLlmTxt}
-                  className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
-                    llmCopied
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                      : 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200'
-                  }`}
-                  title="Copy Kepler llm.txt formatting guide to clipboard"
-                >
-                  {llmCopied ? <Check size={11} /> : <Copy size={11} />}
-                  <span>{llmCopied ? 'Copied!' : 'llm.txt'}</span>
-                </button>
-                <button
                   onClick={handleCreateChapter}
                   className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
                   title="Add Chapter"
@@ -508,6 +564,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         )}
 
         {/* Center: Lexical Markdown Editor (handles Chapters or Notion Subpages with Tree Back Navigation) */}
+        {viewMode !== 'companion_full' && (
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {activeSubpage ? (
             <div className="flex flex-col h-full">
@@ -575,9 +632,10 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             </div>
           )}
         </div>
+        )}
 
         {/* Right Drawer: Companion Visual Simulation or Review Questions */}
-        {rightDrawerMode === 'visual' && (
+        {viewMode !== 'companion_full' && rightDrawerMode === 'visual' && (
           <div
             style={{ width: `${drawerWidth}px` }}
             className="relative flex shrink-0 flex-col border-l border-slate-800 bg-[#070b14]"
@@ -614,7 +672,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             />
           </div>
         )}
-        {rightDrawerMode === 'questions' && (
+        {viewMode !== 'companion_full' && rightDrawerMode === 'questions' && (
           <div
             style={{ width: `${drawerWidth}px` }}
             className="relative flex shrink-0 flex-col border-l border-slate-800 bg-[#070b14]"
@@ -639,6 +697,21 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             </div>
 
             <QuestionsPane bookPath={book.path} questions={book.questions} onRefresh={onRefresh} />
+          </div>
+        )}
+        {viewMode === 'companion_full' && (
+          <div className="relative flex min-w-0 flex-1 flex-col border-l border-slate-800 bg-[#070b14]">
+            <VisualViewer
+              chapterNumber={activeChapterIndex + 1}
+              chapterTitle={activeChapterTitle}
+              visual={matchedVisual}
+              onCreateVisual={handleCreateVisualForChapter}
+              onDeleteVisual={handleDeleteVisual}
+              onSaveVisual={async (fileName, content) => {
+                await VaultAPI.saveVisual(book.path, fileName, content);
+                onRefresh();
+              }}
+            />
           </div>
         )}
       </div>

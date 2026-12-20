@@ -6,6 +6,56 @@ import 'katex/dist/katex.min.css';
  * Kepler math shorthands shared by the desktop KaTeX renderer and the Android
  * KaTeX view. Keys include the leading backslash, values are KaTeX expansions.
  */
+
+/**
+ * Normalizes LaTeX for KaTeX rendering. LLMs frequently emit environments that
+ * KaTeX does not ship (equation, align*, gather*, eqnarray, multline...) plus
+ * Markdown/LaTeX delimiter variants. We map those to KaTeX-safe equivalents.
+ */
+export function sanitizeForKaTeX(input: string): string {
+  if (!input) return '';
+  let s = input.trim();
+
+  // Strip surrounding delimiters if a whole expression still carries them.
+  if (s.startsWith('$$') && s.endsWith('$$') && s.length >= 4) s = s.slice(2, -2).trim();
+  else if (s.startsWith('\\[') && s.endsWith('\\]')) s = s.slice(2, -2).trim();
+  else if (s.startsWith('\\(') && s.endsWith('\\)')) s = s.slice(2, -2).trim();
+  else if (s.startsWith('$') && s.endsWith('$') && s.length >= 2) s = s.slice(1, -1).trim();
+
+  // Remove unsupported display metadata commands.
+  s = s.replace(/\\label\{[^{}]*\}/g, '');
+  s = s.replace(/\\tag\*?\{[^{}]*\}/g, '');
+
+  const envMap: Record<string, string> = {
+    equation: 'aligned',
+    'equation*': 'aligned',
+    'align*': 'aligned',
+    'gather*': 'gathered',
+    gather: 'gathered',
+    multline: 'gathered',
+    'multline*': 'gathered',
+    eqnarray: 'aligned',
+    'eqnarray*': 'aligned',
+    split: 'aligned',
+    'flalign*': 'aligned',
+    flalign: 'aligned',
+    'alignat*': 'aligned',
+    alignat: 'aligned',
+    'dmath': 'aligned',
+    'displaylines': 'gathered',
+  };
+  for (const [from, to] of Object.entries(envMap)) {
+    const esc = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    s = s.replace(new RegExp(`\\\\begin\\{${esc}\\}`, 'g'), `\\begin{${to}}`);
+    s = s.replace(new RegExp(`\\\\end\\{${esc}\\}`, 'g'), `\\end{${to}}`);
+  }
+
+  // AI models often output \( ... \) or \[ ... \] inside an already-extracted
+  // equation; unwrap them so KaTeX does not choke.
+  s = s.replace(/\\\(([\s\S]*?)\\\)/g, '$1').replace(/\\\[([\s\S]*?)\\\]/g, '$1');
+  return s.trim();
+}
+
 export const KEPLER_KATEX_MACROS: Record<string, string> = {
   '\\R': '\\mathbb{R}',
   '\\N': '\\mathbb{N}',
@@ -43,7 +93,7 @@ export const KaTeXMathViewer: React.FC<{ math: string; block?: boolean }> = ({ m
   useEffect(() => {
     if (!containerRef.current) return;
     try {
-      katex.render(math, containerRef.current, {
+      katex.render(sanitizeForKaTeX(math), containerRef.current, {
         displayMode: !!block,
         throwOnError: false,
         strict: false,

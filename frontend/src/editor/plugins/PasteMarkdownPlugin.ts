@@ -9,6 +9,7 @@ import {
 } from 'lexical';
 import { $isTableNode } from '@lexical/table';
 import { parseMarkdownToLexicalNodes } from './TableTransformer';
+import { normalizeMarkdownMath } from './MathPlugin';
 
 export function PasteMarkdownPlugin({ transformers }: { transformers: any[] }) {
   const [editor] = useLexicalComposerContext();
@@ -36,6 +37,8 @@ export function PasteMarkdownPlugin({ transformers }: { transformers: any[] }) {
           /\\\([^\n]+?\\\)/.test(text) ||
           /\\\[[\s\S]+?\\\]/.test(text) ||
           /^```(?:math|latex|katex)/im.test(text) ||
+          /\\(?:begin|end)\{(?:equation\*?|align\*?|gather\*?|multline\*?|eqnarray\*?|split|cases|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|array)\}/.test(text) ||
+          /^[ \t]*\\[a-zA-Z]+(?:[\s\S]{0,200})$/m.test(text) ||
           /\[([^\]]+)\]\(kepler-page:\/\/([a-zA-Z0-9_\-]+)\)/.test(text) ||
           /(\*\*|__)(.*?)\1/.test(text) ||
           /`[^`\n]+`/.test(text);
@@ -45,7 +48,7 @@ export function PasteMarkdownPlugin({ transformers }: { transformers: any[] }) {
           editor.update(() => {
             const selection = $getSelection();
             if ($isRangeSelection(selection)) {
-              const nodesToInsert = parseMarkdownToLexicalNodes(text, transformers);
+              const nodesToInsert = parseMarkdownToLexicalNodes(normalizeMarkdownMath(text), transformers);
               if (nodesToInsert.length > 0) {
                 const lastNode = nodesToInsert[nodesToInsert.length - 1];
                 if ($isTableNode(lastNode)) {

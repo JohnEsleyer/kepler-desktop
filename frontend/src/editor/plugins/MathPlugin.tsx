@@ -219,7 +219,7 @@ export function $isMathNode(node: LexicalNode | null | undefined): node is MathN
 }
 
 export const MATH_RE =
-  /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$([^$\n]+?)\$|\\\(([^\n]+?)\\\)/;
+  /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$(?!\s)(?!\d+\$)([^$\n]*?[^\s$])\$|\\\(([^\n]+?)\\\)/;
 
 /**
  * Normalizes multi-line and block math strings prior to Lexical markdown import
@@ -231,10 +231,72 @@ export const MATH_RE =
  */
 export function normalizeMarkdownMath(content: string): string {
   if (!content) return '';
-  return content
-    .replace(/```(?:math|latex|katex)\s*\n([\s\S]*?)\n\s*```/gi, (_, eq) => `$$${eq.trim()}$$`)
-    .replace(/\\\[\s*\n?([\s\S]*?)\n?\s*\\\]/g, (_, eq) => `$$${eq.trim()}$$`)
-    .replace(/\$\$\s*\n([\s\S]*?)\n\s*\$\$/g, (_, eq) => `$$${eq.trim()}$$`);
+
+  const normalizeSegment = (segment: string): string => {
+    let out = segment;
+
+    // 1. Fenced math blocks -> display math.
+    out = out.replace(/```(?:math|latex|katex)\s*\n([\s\S]*?)\n\s*```/gi, (_, eq) => `$$${eq.trim()}$$`);
+
+    // 2. LaTeX display/inline delimiters.
+    out = out.replace(/\\\[\s*([\s\S]*?)\s*\\\]/g, (_, eq) => `$$${eq.trim()}$$`);
+    out = out.replace(/\\\(([\s\S]*?)\\\)/g, (_, eq) => `$${eq.trim()}$`);
+
+    // 3. Bare environments emitted by LLMs (no $...$ wrapper).
+    out = out.replace(
+      /(^|\n)[ \t]*(\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|eqnarray\*?|split|aligned|alignedat|gathered|cases|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|array)\}[\s\S]*?\\end\{\3\})[ \t]*(?=\n|$)/g,
+      (_, lead, eq) => `${lead}$$${eq.trim()}$$`
+    );
+
+    // 4. Collapse multi-line $$ ... $$ into a single line so markdown import
+    // does not split the equation across paragraphs. Row separators `\\`
+    // remain valid with collapsed whitespace.
+    out = out.replace(/\$\$([\s\S]*?)\$\$/g, (_, eq) => {
+      const cleaned = eq.replace(/\r?\n[ \t]*/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+      return `$$${cleaned}$$`;
+    });
+    out = out.replace(/[ \t]*\$\$[ \t]*\r?\n[ \t]*/g, '\n$$$$').replace(/[ \t]*\r?\n[ \t]*\$\$[ \t]*/g, '$$$$');
+
+    // 5. Bare LaTeX lines (no delimiters). Only wrap lines that look like
+    // pure LaTeX so prose containing a stray command is left untouched.
+    const isBareLatexLine = (line: string) => {
+      const t = line.trim();
+      if (!t || t.startsWith('$$') || t.startsWith('$') || t.startsWith('\\')) return false;
+      if (!/\\[a-zA-Z]+/.test(t)) return false;
+      if (/[.!?]\s+[A-Za-z]/.test(t)) return false;
+      if (/\\(?:begin|end)\{/.test(t)) return false;
+      const stripped = t.replace(/\\[a-zA-Z]+/g, '').replace(/[{}^_&\\\s\d+\-*/=<>()[\].,;:'|]/g, '');
+      return stripped.length <= 2;
+    };
+    const lines = out.split('\n').map((line) => {
+      if (!isBareLatexLine(line)) return line;
+      const t = line.trim();
+      // Single symbol/short expression -> inline math; longer -> display math.
+      return t.length > 28 || /\\frac|\\sum|\\int|\\begin|\\lim/.test(t) ? `$$${t}$$` : `$${t}$`;
+    });
+    out = lines.join('\n');
+    return out;
+  };
+
+  // Preserve non-math fenced code blocks untouched.
+  const parts = content.split(/(```(?!\s*(?:math|latex|katex))[\s\S]*?```)/gi);
+  return parts
+    .map((part, index) => {
+      if (index % 2 === 1) return part;
+      return normalizeSegment(part);
+    })
+    .join('');
+}
+
+function isCurrencyLikeInline(content: string): boolean {
+  if (!content) return true;
+  // Inline math must not start or end with whitespace: this alone filters
+  // "$5 and $10" and most currency ranges.
+  if (/^\s|\s$/.test(content)) return true;
+  // Pure numbers / comma-separated amounts are almost certainly currency.
+  if (/^\d+(?:[.,]\d+)?$/.test(content.trim())) return true;
+  if (/^\d[\d,.]*\s?(?:USD|EUR|GBP|usd|eur|gbp)$/.test(content.trim())) return true;
+  return false;
 }
 
 /**
@@ -252,7 +314,10 @@ export const MATH_TRANSFORMER: TextMatchTransformer = {
   regExp: MATH_RE,
   replace: (textNode: TextNode, match: RegExpMatchArray) => {
     const full = match[0];
-    const equation = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? '').trim();
+    const rawEquation = match[1] ?? match[2] ?? match[3] ?? match[4] ?? '';
+    const isInline = match[3] !== undefined || match[4] !== undefined;
+    if (isInline && isCurrencyLikeInline(rawEquation)) return;
+    const equation = rawEquation.trim();
     if (!equation) return;
 
     const text = textNode.getTextContent();

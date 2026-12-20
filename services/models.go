@@ -1,16 +1,18 @@
 package services
 
 type BookMeta struct {
-	ID               string   `json:"id"`
-	Title            string   `json:"title"`
-	Description      string   `json:"description"`
-	CoverPreset      string   `json:"coverPreset"`
-	CoverImage       *string  `json:"coverImage"` // base64 data URL or relative path
-	ShowTitleOnCover bool     `json:"showTitleOnCover"`
-	Tags             []string `json:"tags"`
-	IsPinned         bool     `json:"isPinned"`
-	CreatedAt        int64    `json:"createdAt"`
-	UpdatedAt        int64    `json:"updatedAt"`
+	ID                  string            `json:"id"`
+	Title               string            `json:"title"`
+	Description         string            `json:"description"`
+	CoverPreset         string            `json:"coverPreset"`
+	CoverImage          *string           `json:"coverImage"` // base64 data URL or relative path
+	ShowTitleOnCover    bool              `json:"showTitleOnCover"`
+	Tags                []string          `json:"tags"`
+	IsPinned            bool              `json:"isPinned"`
+	CreatedAt           int64             `json:"createdAt"`
+	UpdatedAt           int64             `json:"updatedAt"`
+	LastOpenedAt        int64             `json:"lastOpenedAt,omitempty"`
+	ChapterDefaultViews map[string]string `json:"chapterDefaultViews,omitempty"`
 }
 
 type Chapter struct {
@@ -62,6 +64,8 @@ type WorkspaceEntry struct {
 
 type VaultScanResult struct {
 	VaultPath       string           `json:"vaultPath"`
+	RootPath        string           `json:"rootPath"`
+	RootName        string           `json:"rootName"`
 	Books           []Book           `json:"books"`
 	Tags            []string         `json:"tags"`
 	Workspaces      []WorkspaceEntry `json:"workspaces"`

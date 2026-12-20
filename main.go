@@ -15,6 +15,7 @@ var assets embed.FS
 
 func main() {
 	vaultService := services.NewVaultService()
+	localSyncService := services.NewLocalSyncService(vaultService)
 
 	// CLI support: `kepler <path>` (or `kepler --workspace <path>`).
 	// The first non-flag argument is treated as the workspace folder to open.
@@ -46,6 +47,7 @@ func main() {
 		},
 		Services: []application.Service{
 			application.NewService(vaultService),
+			application.NewService(localSyncService),
 		},
 	})
 

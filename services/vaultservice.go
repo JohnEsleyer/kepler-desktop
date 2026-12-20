@@ -22,8 +22,9 @@ import (
 
 type VaultService struct {
 	app             *application.App
-	activePath      string
-	savedWorkspaces []string
+	rootPath        string   // root directory; every non-hidden subfolder is a workspace
+	activePath      string   // active workspace (direct subfolder of rootPath)
+	savedWorkspaces []string // legacy workspaces.json entries (migration only)
 	configDir       string
 	mu              sync.RWMutex
 }
@@ -73,15 +74,113 @@ func (s *VaultService) initDefaultVault() {
 		}
 	}
 
-	s.loadWorkspacesList()
-
-	if s.activePath == "" && len(s.savedWorkspaces) > 0 {
-		s.activePath = s.savedWorkspaces[0]
+	s.loadRootConfig()
+	if s.rootPath == "" {
+		// One-time migration from the legacy explicit workspace list.
+		if s.loadWorkspacesList(); len(s.savedWorkspaces) > 0 {
+			first := filepath.Clean(s.savedWorkspaces[0])
+			if _, err := os.Stat(filepath.Join(first, "book.json")); err == nil {
+				s.rootPath = filepath.Dir(first)
+				s.activePath = first
+			} else {
+				s.rootPath = first
+				s.activePath = ""
+			}
+			s.persistRootConfig()
+		}
+	}
+	if s.rootPath != "" {
+		if info, err := os.Stat(s.rootPath); err != nil || !info.IsDir() {
+			s.rootPath = ""
+			s.activePath = ""
+		}
+	}
+	if s.rootPath != "" && s.activePath == "" {
+		s.activePath = firstWorkspaceUnder(s.rootPath)
 	}
 
 	// Auto-migrate legacy covers (cover.png -> book.cover) in the default
 	// ~/Documents/001-Kepler data root if it exists.
 	go s.migrateLegacyWorkspaceCovers()
+}
+
+type rootConfig struct {
+	RootPath        string `json:"rootPath"`
+	ActiveWorkspace string `json:"activeWorkspace"`
+}
+
+func (s *VaultService) rootConfigPath() string {
+	return filepath.Join(s.configDir, "root.json")
+}
+
+func (s *VaultService) loadRootConfig() {
+	data, err := os.ReadFile(s.rootConfigPath())
+	if err != nil {
+		return
+	}
+	var cfg rootConfig
+	if json.Unmarshal(data, &cfg) != nil {
+		return
+	}
+	if cfg.RootPath != "" {
+		s.rootPath = filepath.Clean(cfg.RootPath)
+	}
+	if cfg.ActiveWorkspace != "" {
+		s.activePath = filepath.Clean(cfg.ActiveWorkspace)
+	}
+}
+
+func (s *VaultService) persistRootConfig() {
+	cfg := rootConfig{RootPath: s.rootPath, ActiveWorkspace: s.activePath}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	_ = os.WriteFile(s.rootConfigPath(), data, 0644)
+}
+
+// workspacePathUnderRoot validates that candidate is a direct, non-hidden
+// child folder of rootPath (strictly relative to the root).
+func workspacePathUnderRoot(root, candidate string) (string, bool) {
+	if root == "" || candidate == "" {
+		return "", false
+	}
+	rootClean := filepath.Clean(root)
+	candClean := filepath.Clean(candidate)
+	rel, err := filepath.Rel(rootClean, candClean)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", false
+	}
+	if strings.ContainsAny(rel, `/\`) || strings.HasPrefix(rel, ".") {
+		return "", false
+	}
+	return filepath.Join(rootClean, rel), true
+}
+
+// listWorkspacesUnderRoot returns every non-hidden direct subfolder of root
+// sorted naturally.
+func listWorkspacesUnderRoot(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return []string{}
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Slice(names, func(i, j int) bool { return naturalLess(strings.ToLower(names[i]), strings.ToLower(names[j])) })
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		out = append(out, filepath.Join(root, n))
+	}
+	return out
+}
+
+func firstWorkspaceUnder(root string) string {
+	list := listWorkspacesUnderRoot(root)
+	if len(list) > 0 {
+		return list[0]
+	}
+	return ""
 }
 
 func (s *VaultService) migrateLegacyWorkspaceCovers() {
@@ -178,7 +277,6 @@ func (s *VaultService) loadWorkspacesList() {
 	if err != nil {
 		return
 	}
-
 	var cfg workspacesConfig
 	if err := json.Unmarshal(data, &cfg); err == nil && len(cfg.Workspaces) > 0 {
 		seen := make(map[string]bool)
@@ -198,12 +296,10 @@ func (s *VaultService) loadWorkspacesList() {
 		}
 		return
 	}
-
 	var raw []string
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return
 	}
-
 	seen := make(map[string]bool)
 	for _, ws := range raw {
 		clean := filepath.Clean(strings.TrimSpace(ws))
@@ -214,17 +310,9 @@ func (s *VaultService) loadWorkspacesList() {
 		s.savedWorkspaces = append(s.savedWorkspaces, clean)
 	}
 }
-
 func (s *VaultService) persistWorkspacesList() {
-	wsFile := filepath.Join(s.configDir, "workspaces.json")
-	cfg := workspacesConfig{
-		Active:     s.activePath,
-		Workspaces: s.savedWorkspaces,
-	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	_ = os.WriteFile(wsFile, data, 0644)
+	s.persistRootConfig()
 }
-
 func normalizeWorkspacePath(targetPath string) (string, error) {
 	targetPath = strings.TrimSpace(targetPath)
 	targetPath = strings.Trim(targetPath, `"'`)
@@ -258,164 +346,233 @@ func (s *VaultService) OpenTerminalPath(targetPath string) string {
 	_ = os.MkdirAll(abs, 0755)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	found := false
-	for _, ws := range s.savedWorkspaces {
-		if filepath.Clean(ws) == abs {
-			found = true
-			break
+	// A path pointing at a notebook folder or an existing workspace under a
+	// root is treated as that workspace; otherwise it becomes the root.
+	if _, statErr := os.Stat(filepath.Join(abs, "book.json")); statErr == nil {
+		s.rootPath = filepath.Dir(abs)
+		s.activePath = abs
+	} else if s.rootPath != "" {
+		if ws, ok := workspacePathUnderRoot(s.rootPath, abs); ok {
+			s.activePath = ws
+		} else if info, e := os.Stat(abs); e == nil && info.IsDir() {
+			s.rootPath = abs
+			s.activePath = firstWorkspaceUnder(abs)
 		}
+	} else {
+		s.rootPath = abs
+		s.activePath = firstWorkspaceUnder(abs)
 	}
-	if !found {
-		s.savedWorkspaces = append([]string{abs}, s.savedWorkspaces...)
-	}
-
-	s.activePath = abs
-	s.persistWorkspacesList()
+	s.persistRootConfig()
+	active := s.activePath
+	s.mu.Unlock()
 
 	if s.app != nil {
-		s.app.Event.Emit("workspace:opened", abs)
+		s.app.Event.Emit("workspace:opened", active)
 	}
-	return s.activePath
+	return active
+}
+
+// GetRootDirectory returns the configured root directory.
+func (s *VaultService) GetRootDirectory() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.rootPath
+}
+
+// GetRootName returns the basename of the configured root directory.
+func (s *VaultService) GetRootName() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.rootPath == "" {
+		return ""
+	}
+	return filepath.Base(s.rootPath)
+}
+
+// SetRootDirectory sets (and creates if needed) the root directory. Every
+// non-hidden subfolder under it is automatically a workspace.
+func (s *VaultService) SetRootDirectory(dir string) (*VaultScanResult, error) {
+	abs, err := normalizeWorkspacePath(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(abs, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create root directory: %w", err)
+	}
+	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("root path is not a directory")
+	}
+	s.mu.Lock()
+	s.rootPath = abs
+	// Keep active workspace if it is still under the new root; otherwise pick
+	// the first available workspace.
+	if ws, ok := workspacePathUnderRoot(abs, s.activePath); ok {
+		if info, err := os.Stat(ws); err == nil && info.IsDir() {
+			s.activePath = ws
+		} else {
+			s.activePath = firstWorkspaceUnder(abs)
+		}
+	} else {
+		s.activePath = firstWorkspaceUnder(abs)
+	}
+	s.persistRootConfig()
+	s.mu.Unlock()
+	return s.ScanVault()
+}
+
+func (s *VaultService) ChooseRootFolder() (string, error) {
+	s.mu.RLock()
+	app := s.app
+	root := s.rootPath
+	s.mu.RUnlock()
+	if app == nil {
+		return root, fmt.Errorf("app not initialized")
+	}
+	dialog := app.Dialog.OpenFile().
+		SetTitle("Select Kepler Root Directory").
+		CanChooseDirectories(true).
+		CanChooseFiles(false)
+	dir, err := dialog.PromptForSingleSelection()
+	if err != nil || dir == "" {
+		return root, err
+	}
+	if _, err := s.SetRootDirectory(dir); err != nil {
+		return root, err
+	}
+	if s.app != nil {
+		s.app.Event.Emit("root:changed", filepath.Clean(dir))
+	}
+	return filepath.Clean(dir), nil
 }
 
 func (s *VaultService) ChooseVaultFolder() (string, error) {
 	s.mu.RLock()
 	app := s.app
+	active := s.activePath
 	s.mu.RUnlock()
-
 	if app == nil {
-		return s.GetActiveVault(), fmt.Errorf("app not initialized")
+		return active, fmt.Errorf("app not initialized")
 	}
-
 	dialog := app.Dialog.OpenFile().
 		SetTitle("Select Kepler Workspace Folder").
 		CanChooseDirectories(true).
 		CanChooseFiles(false)
-
 	dir, err := dialog.PromptForSingleSelection()
 	if err != nil || dir == "" {
-		return s.GetActiveVault(), err
+		return active, err
 	}
-
+	clean := filepath.Clean(dir)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	dir = filepath.Clean(dir)
-	found := false
-	for _, ws := range s.savedWorkspaces {
-		if samePath(ws, dir) {
-			found = true
-			break
+	if root := s.rootPath; root != "" {
+		if ws, ok := workspacePathUnderRoot(root, clean); ok {
+			s.activePath = ws
+			s.persistRootConfig()
+			s.mu.Unlock()
+			return ws, nil
 		}
 	}
-	// Opening an already-registered workspace must never create a duplicate
-	// sidebar entry - just switch to it instead.
-	if !found {
-		s.savedWorkspaces = append([]string{dir}, s.savedWorkspaces...)
+	// Outside root: treat chosen folder as a new root directory.
+	s.mu.Unlock()
+	if _, err := s.SetRootDirectory(clean); err != nil {
+		return active, err
 	}
-	s.activePath = dir
-	s.persistWorkspacesList()
-	return dir, nil
+	return clean, nil
 }
 
-// DeleteWorkspace permanently removes a workspace directory from disk and
-// prunes it from the saved workspaces list.
-func (s *VaultService) DeleteWorkspace(dir string) (*VaultScanResult, error) {
-	cleanTarget := filepath.Clean(dir)
+// CreateWorkspace creates a new workspace folder directly under the root.
+// A root directory must be selected first.
+func (s *VaultService) CreateWorkspace(name string) (*VaultScanResult, error) {
+	cleanName := strings.TrimSpace(name)
+	cleanName = regexp.MustCompile(`[\\/:*?"<>|]+`).ReplaceAllString(cleanName, "_")
+	if cleanName == "" || cleanName == "." || cleanName == ".." || strings.HasPrefix(cleanName, ".") {
+		return nil, fmt.Errorf("invalid workspace name")
+	}
+	s.mu.Lock()
+	root := s.rootPath
+	if root == "" {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("select a root directory before creating a workspace")
+	}
+	dir := filepath.Join(root, cleanName)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("failed to create workspace: %w", err)
+	}
+	s.activePath = dir
+	s.persistRootConfig()
+	s.mu.Unlock()
+	return s.ScanVault()
+}
 
+// DeleteWorkspace permanently removes a workspace folder under the root.
+func (s *VaultService) DeleteWorkspace(dir string) (*VaultScanResult, error) {
+	s.mu.Lock()
+	cleanTarget, ok := workspacePathUnderRoot(s.rootPath, dir)
+	if !ok {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("workspace must be a subfolder of the root directory")
+	}
 	if err := os.RemoveAll(cleanTarget); err != nil {
+		s.mu.Unlock()
 		return nil, fmt.Errorf("failed to delete workspace directory: %w", err)
 	}
-
-	s.mu.Lock()
-	filtered := make([]string, 0, len(s.savedWorkspaces))
-	for _, ws := range s.savedWorkspaces {
-		if !samePath(ws, cleanTarget) {
-			filtered = append(filtered, ws)
-		}
-	}
-	s.savedWorkspaces = filtered
-
 	if samePath(s.activePath, cleanTarget) {
-		if len(s.savedWorkspaces) > 0 {
-			s.activePath = s.savedWorkspaces[0]
-		} else {
-			s.activePath = ""
-		}
+		s.activePath = firstWorkspaceUnder(s.rootPath)
 	}
-	s.persistWorkspacesList()
+	s.persistRootConfig()
 	s.mu.Unlock()
-
 	return s.ScanVault()
 }
 
 func (s *VaultService) SwitchWorkspace(dir string) (*VaultScanResult, error) {
 	clean := filepath.Clean(dir)
-	if _, err := os.Stat(clean); err != nil {
-		return nil, fmt.Errorf("workspace does not exist: %s", clean)
-	}
-
 	s.mu.Lock()
-	s.activePath = clean
-	found := false
-	for _, ws := range s.savedWorkspaces {
-		if samePath(ws, clean) {
-			found = true
-			break
-		}
+	ws, ok := workspacePathUnderRoot(s.rootPath, clean)
+	if !ok {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("workspace must be a subfolder of the root directory")
 	}
-	if !found {
-		s.savedWorkspaces = append(s.savedWorkspaces, clean)
+	if info, err := os.Stat(ws); err != nil || !info.IsDir() {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("workspace does not exist: %s", ws)
 	}
-	s.persistWorkspacesList()
+	s.activePath = ws
+	s.persistRootConfig()
 	s.mu.Unlock()
-
 	return s.ScanVault()
 }
 
+// CloseWorkspace is retained for compatibility; under the root-directory
+// model all subfolders are always visible, so closing only switches away.
 func (s *VaultService) CloseWorkspace(dir string) (*VaultScanResult, error) {
+	clean := filepath.Clean(dir)
 	s.mu.Lock()
-	cleanTarget := filepath.Clean(dir)
-	filtered := make([]string, 0, len(s.savedWorkspaces))
-	for _, ws := range s.savedWorkspaces {
-		if !samePath(ws, cleanTarget) {
-			filtered = append(filtered, ws)
-		}
+	if samePath(s.activePath, clean) {
+		s.mu.Unlock()
+		return s.ScanVault()
 	}
-	s.savedWorkspaces = filtered
-
-	if samePath(s.activePath, cleanTarget) {
-		if len(s.savedWorkspaces) > 0 {
-			s.activePath = s.savedWorkspaces[0]
-		} else {
-			s.activePath = ""
-		}
-	}
-	s.persistWorkspacesList()
 	s.mu.Unlock()
-
 	return s.ScanVault()
 }
 
 func (s *VaultService) ScanVault() (*VaultScanResult, error) {
 	s.mu.RLock()
+	rootPath := s.rootPath
 	vaultRoot := s.activePath
-	workspaces := append([]string{}, s.savedWorkspaces...)
 	s.mu.RUnlock()
 
-	// Validate workspaces against disk in real-time. Workspaces deleted outside
-	// the app disappear from the list immediately on the next scan.
-	validWorkspaces := make([]string, 0, len(workspaces))
-	wsEntries := make([]WorkspaceEntry, 0, len(workspaces))
-	for _, ws := range workspaces {
-		clean := filepath.Clean(ws)
-		info, err := os.Stat(clean)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		validWorkspaces = append(validWorkspaces, clean)
+	rootName := ""
+	if rootPath != "" {
+		rootName = filepath.Base(rootPath)
+	}
+
+	// Every non-hidden direct subfolder of the root directory is a workspace.
+	workspacePaths := []string{}
+	if rootPath != "" {
+		workspacePaths = listWorkspacesUnderRoot(rootPath)
+	}
+	wsEntries := make([]WorkspaceEntry, 0, len(workspacePaths))
+	for _, clean := range workspacePaths {
 		count := 0
 		if subDirs, e := os.ReadDir(clean); e == nil {
 			for _, sub := range subDirs {
@@ -431,26 +588,34 @@ func (s *VaultService) ScanVault() (*VaultScanResult, error) {
 		})
 	}
 
-	// If any workspace vanished, persist the pruned list and shift the active
-	// workspace to the next available one.
+	// Ensure the active workspace is still a valid workspace under root;
+	// otherwise fall back to the first available workspace.
 	s.mu.Lock()
-	if len(validWorkspaces) != len(s.savedWorkspaces) {
-		s.savedWorkspaces = validWorkspaces
-		if _, err := os.Stat(s.activePath); err != nil {
-			if len(s.savedWorkspaces) > 0 {
-				s.activePath = s.savedWorkspaces[0]
-			} else {
-				s.activePath = ""
+	rootPath = s.rootPath
+	if ws, ok := workspacePathUnderRoot(rootPath, s.activePath); ok {
+		if info, err := os.Stat(ws); err == nil && info.IsDir() {
+			if !samePath(s.activePath, ws) {
+				s.activePath = ws
+				s.persistRootConfig()
 			}
+			vaultRoot = ws
+		} else {
+			s.activePath = firstWorkspaceUnder(rootPath)
 			vaultRoot = s.activePath
+			s.persistRootConfig()
 		}
-		s.persistWorkspacesList()
+	} else {
+		s.activePath = firstWorkspaceUnder(rootPath)
+		vaultRoot = s.activePath
+		s.persistRootConfig()
 	}
 	s.mu.Unlock()
 
 	if vaultRoot == "" {
 		return &VaultScanResult{
 			VaultPath:       "",
+			RootPath:        rootPath,
+			RootName:        rootName,
 			Books:           []Book{},
 			Tags:            []string{},
 			Workspaces:      wsEntries,
@@ -462,6 +627,8 @@ func (s *VaultService) ScanVault() (*VaultScanResult, error) {
 	if err != nil {
 		return &VaultScanResult{
 			VaultPath:       vaultRoot,
+			RootPath:        rootPath,
+			RootName:        rootName,
 			Books:           []Book{},
 			Tags:            []string{},
 			Workspaces:      wsEntries,
@@ -659,11 +826,89 @@ func (s *VaultService) ScanVault() (*VaultScanResult, error) {
 
 	return &VaultScanResult{
 		VaultPath:       vaultRoot,
+		RootPath:        rootPath,
+		RootName:        rootName,
 		Books:           books,
 		Tags:            tagsList,
 		Workspaces:      wsEntries,
 		ActiveWorkspace: vaultRoot,
 	}, nil
+}
+
+// TouchBookOpened records the last-opened timestamp in book.json.
+func (s *VaultService) TouchBookOpened(bookPath string) error {
+	metaFile := filepath.Join(bookPath, "book.json")
+	raw, err := os.ReadFile(metaFile)
+	if err != nil {
+		return err
+	}
+	var meta BookMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+	meta.LastOpenedAt = time.Now().UnixMilli()
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(metaFile, data, 0644)
+}
+
+// SetChapterDefaultView persists the default view mode for a chapter in
+// book.json (chapterDefaultViews[fileName]).
+func (s *VaultService) SetChapterDefaultView(bookPath, fileName, view string) error {
+	switch view {
+	case "editor_full", "split", "companion_full":
+	default:
+		return fmt.Errorf("invalid chapter view: %s", view)
+	}
+	metaFile := filepath.Join(bookPath, "book.json")
+	raw, err := os.ReadFile(metaFile)
+	if err != nil {
+		return err
+	}
+	var meta BookMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+	if meta.ChapterDefaultViews == nil {
+		meta.ChapterDefaultViews = map[string]string{}
+	}
+	if view == "split" {
+		delete(meta.ChapterDefaultViews, fileName)
+	} else {
+		meta.ChapterDefaultViews[fileName] = view
+	}
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(metaFile, data, 0644)
+}
+
+// ReloadAfterSync revalidates the root/active workspace after a LAN transfer
+// has atomically replaced the root directory contents.
+func (s *VaultService) ReloadAfterSync() *VaultScanResult {
+	s.mu.Lock()
+	if s.rootPath != "" {
+		if info, err := os.Stat(s.rootPath); err != nil || !info.IsDir() {
+			s.rootPath = ""
+			s.activePath = ""
+		} else if ws, ok := workspacePathUnderRoot(s.rootPath, s.activePath); !ok || ws == "" {
+			s.activePath = firstWorkspaceUnder(s.rootPath)
+		} else if info, err := os.Stat(ws); err != nil || !info.IsDir() {
+			s.activePath = firstWorkspaceUnder(s.rootPath)
+		} else {
+			s.activePath = ws
+		}
+	}
+	s.persistRootConfig()
+	s.mu.Unlock()
+	res, _ := s.ScanVault()
+	if s.app != nil {
+		s.app.Event.Emit("vault:refreshed", res)
+	}
+	return res
 }
 
 func (s *VaultService) UpdateBookMeta(bookPath string, meta BookMeta) error {
@@ -694,7 +939,15 @@ func (s *VaultService) UpdateBookMeta(bookPath string, meta BookMeta) error {
 func (s *VaultService) CreateBook(title, description, tags, preset string, showTitleOnCover bool, coverDataUri string) (string, error) {
 	s.mu.RLock()
 	root := s.activePath
+	hasRoot := s.rootPath != ""
 	s.mu.RUnlock()
+
+	if !hasRoot {
+		return "", fmt.Errorf("select a root directory before creating notebooks")
+	}
+	if root == "" {
+		return "", fmt.Errorf("create or select a workspace under the root before creating notebooks")
+	}
 
 	safeTitle := regexp.MustCompile(`[\\/:*?"<>|]+`).ReplaceAllString(title, "_")
 	bookDir := filepath.Join(root, safeTitle)
@@ -1018,8 +1271,14 @@ func (s *VaultService) DeleteBook(bookPath string) error {
 
 func (s *VaultService) ExportVaultZip() (string, error) {
 	s.mu.RLock()
-	root := s.activePath
+	root := s.rootPath
+	if root == "" {
+		root = s.activePath
+	}
 	s.mu.RUnlock()
+	if root == "" {
+		return "", fmt.Errorf("no root directory configured")
+	}
 
 	home, _ := os.UserHomeDir()
 	outPath := filepath.Join(home, "Downloads", fmt.Sprintf("kepler-workspace-%d.zip", time.Now().Unix()))

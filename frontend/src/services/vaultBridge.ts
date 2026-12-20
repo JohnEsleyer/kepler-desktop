@@ -1,7 +1,28 @@
-import { BookMeta, VaultScanResult } from '../types/vault';
+import { BookMeta, ChapterViewMode, VaultScanResult } from '../types/vault';
 import { Call } from '@wailsio/runtime';
 
 export const VaultAPI = {
+  getRootDirectory: async (): Promise<string> => {
+    return (await Call.ByName('changeme/services.VaultService.GetRootDirectory')) as string;
+  },
+  getRootName: async (): Promise<string> => {
+    return (await Call.ByName('changeme/services.VaultService.GetRootName')) as string;
+  },
+  chooseRootFolder: async (): Promise<string> => {
+    return (await Call.ByName('changeme/services.VaultService.ChooseRootFolder')) as string;
+  },
+  setRootDirectory: async (path: string): Promise<VaultScanResult> => {
+    return (await Call.ByName('changeme/services.VaultService.SetRootDirectory', path)) as VaultScanResult;
+  },
+  createWorkspace: async (name: string): Promise<VaultScanResult> => {
+    return (await Call.ByName('changeme/services.VaultService.CreateWorkspace', name)) as VaultScanResult;
+  },
+  touchBookOpened: async (bookPath: string): Promise<void> => {
+    await Call.ByName('changeme/services.VaultService.TouchBookOpened', bookPath);
+  },
+  setChapterDefaultView: async (bookPath: string, fileName: string, view: ChapterViewMode): Promise<void> => {
+    await Call.ByName('changeme/services.VaultService.SetChapterDefaultView', bookPath, fileName, view);
+  },
   scanVault: async (): Promise<VaultScanResult> => {
     return (await Call.ByName('changeme/services.VaultService.ScanVault')) as VaultScanResult;
   },
@@ -88,5 +109,42 @@ export const VaultAPI = {
   },
   exportVaultZip: async (): Promise<string> => {
     return (await Call.ByName('changeme/services.VaultService.ExportVaultZip')) as string;
+  },
+};
+
+export interface DiscoveredDevice {
+  id: string;
+  name: string;
+  platform: string;
+  rootName: string;
+  address: string;
+  port: number;
+  version: string;
+}
+
+export interface TransferResult {
+  success: boolean;
+  message: string;
+  targetName: string;
+  targetRootName: string;
+  files: number;
+  bytes: number;
+}
+
+export interface TransferProgress {
+  phase: string;
+  percent: number;
+  message: string;
+}
+
+export const LocalSyncAPI = {
+  getLocalInfo: async (): Promise<DiscoveredDevice> => {
+    return (await Call.ByName('changeme/services.LocalSyncService.GetLocalInfo')) as DiscoveredDevice;
+  },
+  discoverDevices: async (): Promise<DiscoveredDevice[]> => {
+    return (await Call.ByName('changeme/services.LocalSyncService.DiscoverDevices')) as DiscoveredDevice[];
+  },
+  transferToDevice: async (host: string, port: number): Promise<TransferResult> => {
+    return (await Call.ByName('changeme/services.LocalSyncService.TransferToDevice', host, port)) as TransferResult;
   },
 };

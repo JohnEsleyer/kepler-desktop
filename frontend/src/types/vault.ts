@@ -9,6 +9,8 @@ export interface BookMeta {
   isPinned: boolean;
   createdAt: number;
   updatedAt: number;
+  lastOpenedAt?: number;
+  chapterDefaultViews?: Record<string, string>;
 }
 
 export interface Chapter {
@@ -58,8 +60,12 @@ export interface WorkspaceEntry {
   bookCount: number;
 }
 
+export type ChapterViewMode = 'editor_full' | 'split' | 'companion_full';
+
 export interface VaultScanResult {
   vaultPath: string;
+  rootPath: string;
+  rootName: string;
   books: Book[];
   tags: string[];
   workspaces: WorkspaceEntry[];

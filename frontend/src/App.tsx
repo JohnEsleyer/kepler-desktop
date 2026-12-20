@@ -8,6 +8,8 @@ import { UniversalTabBar } from './components/navigation/UniversalTabBar';
 import { BookSettingsModal } from './components/modals/BookSettingsModal';
 import { WorkspaceSettingsModal } from './components/modals/WorkspaceSettingsModal';
 import { DialogProvider, useDialog } from './components/ui/CustomUI';
+import { DeviceTransferModal } from './components/modals/DeviceTransferModal';
+import { Events } from '@wailsio/runtime';
 
 const TABS_STORAGE_KEY = 'kepler:open_tabs';
 const ACTIVE_TAB_STORAGE_KEY = 'kepler:active_tab_id';
@@ -43,7 +45,7 @@ function loadPersistedActiveTabId(initialTabs: TabItem[]): string | null {
 }
 
 function AppContent() {
-  const { showAlert, showConfirm } = useDialog();
+  const { showAlert, showConfirm, showPrompt } = useDialog();
   const [scanResult, setScanResult] = useState<VaultScanResult | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -79,6 +81,7 @@ function AppContent() {
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isWorkspaceSettingsOpen, setIsWorkspaceSettingsOpen] = useState<boolean>(false);
+  const [isTransferOpen, setIsTransferOpen] = useState<boolean>(false);
 
   const mergeBooksIntoCache = (books: Book[]) => {
     setBookCache((prev) => {
@@ -143,6 +146,26 @@ function AppContent() {
   useEffect(() => {
     loadVault();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Refresh when another device pushes state to us or when a workspace is opened externally.
+  const loadVaultRef = useRef(loadVault);
+  loadVaultRef.current = loadVault;
+  useEffect(() => {
+    let offRefreshed: (() => void) | undefined;
+    let offOpened: (() => void) | undefined;
+    try {
+      offRefreshed = Events.On('vault:refreshed', () => {
+        loadVaultRef.current();
+      });
+      offOpened = Events.On('workspace:opened', () => {
+        loadVaultRef.current();
+      });
+    } catch {}
+    return () => {
+      try { offRefreshed?.(); } catch {}
+      try { offOpened?.(); } catch {}
+    };
   }, []);
 
   const handleSwitchWorkspace = async (path: string) => {
@@ -225,7 +248,7 @@ function AppContent() {
 
   const handleOpenFolder = async () => {
     try {
-      const dir = await VaultAPI.chooseVaultFolder();
+      const dir = await VaultAPI.chooseRootFolder();
       if (dir) {
         setActiveTabId(null);
         await loadVault();
@@ -235,12 +258,54 @@ function AppContent() {
     }
   };
 
+  const handleCreateWorkspace = async () => {
+    if (!scanResult?.rootPath) {
+      showAlert('Root Directory Required', 'Select a root directory before creating workspaces.');
+      return;
+    }
+    const name = await showPrompt({
+      title: 'New Workspace',
+      message: `Create a new workspace folder inside "${scanResult.rootName || scanResult.rootPath}".`,
+      placeholder: 'Workspace name...',
+      confirmText: 'Create',
+    });
+    if (!name || !name.trim()) return;
+    try {
+      setLoading(true);
+      const res = await VaultAPI.createWorkspace(name.trim());
+      setActiveTabId(null);
+      setScanResult(res);
+      mergeBooksIntoCache(res.books);
+    } catch (e) {
+      showAlert('Create Workspace Failed', `${e}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSelectRoot = async () => {
+    await handleOpenFolder();
+  };
+
   const handleOpenBook = (book: Book) => {
     const workspacePath = scanResult?.vaultPath || '';
     const existing = tabs.find(
       (t) => t.bookId === book.meta.id && t.bookPath === book.path
     );
-    setBookCache((prev) => ({ ...prev, [book.path]: book }));
+    const openedAt = Date.now();
+    const updatedBook: Book = { ...book, meta: { ...book.meta, lastOpenedAt: openedAt } };
+    book.meta.lastOpenedAt = openedAt;
+    setBookCache((prev) => ({ ...prev, [book.path]: updatedBook }));
+    // Record last-opened in book.json for Recently Opened sorting.
+    VaultAPI.touchBookOpened(book.path).catch((e) => console.warn('Failed to record opened time:', e));
+    setScanResult((prev) =>
+      prev
+        ? {
+            ...prev,
+            books: prev.books.map((b) => (b.path === book.path ? updatedBook : b)),
+          }
+        : prev
+    );
 
     if (existing) {
       setActiveTabId(existing.id);
@@ -383,13 +448,17 @@ function AppContent() {
         <WorkspaceSidebar
           workspaces={scanResult?.workspaces || []}
           activeWorkspace={scanResult?.activeWorkspace || ''}
+          rootPath={scanResult?.rootPath || ''}
+          rootName={scanResult?.rootName || ''}
           onSelect={(path) => {
             setActiveTabId(null);
             handleSwitchWorkspace(path);
           }}
           onCloseWorkspace={handleCloseWorkspace}
           onDeleteWorkspace={handleDeleteWorkspace}
-          onOpenNewFolder={handleOpenFolder}
+          onCreateWorkspace={handleCreateWorkspace}
+          onChooseRoot={handleSelectRoot}
+          onOpenTransfer={() => setIsTransferOpen(true)}
           isOpen={isSidebarOpen}
         />
 
@@ -414,6 +483,8 @@ function AppContent() {
           ) : (
             <Bookshelf
               vaultPath={scanResult?.vaultPath || ''}
+              rootPath={scanResult?.rootPath || ''}
+              rootName={scanResult?.rootName || ''}
               books={scanResult?.books || []}
               tags={scanResult?.tags || []}
               isLoading={loading}
@@ -424,7 +495,13 @@ function AppContent() {
               }}
               onRefresh={loadVault}
               onChangeVault={handleOpenFolder}
+              onSelectRoot={handleSelectRoot}
+              onOpenTransfer={() => setIsTransferOpen(true)}
               onCreateBook={() => {
+                if (!scanResult?.vaultPath) {
+                  showAlert('Workspace Required', 'Create or select a workspace under your root directory before creating a notebook.');
+                  return;
+                }
                 setEditingBook(null);
                 setIsSettingsOpen(true);
               }}
@@ -479,6 +556,13 @@ function AppContent() {
         workspacePath={scanResult?.vaultPath || ''}
         onClose={() => setIsWorkspaceSettingsOpen(false)}
         onRefreshWorkspace={loadVault}
+      />
+
+      <DeviceTransferModal
+        isOpen={isTransferOpen}
+        rootName={scanResult?.rootName || ''}
+        onClose={() => setIsTransferOpen(false)}
+        onTransferComplete={loadVault}
       />
     </div>
   );

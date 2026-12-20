@@ -1,11 +1,13 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Book } from '../types/vault';
 import { BookCard } from './BookCard';
-import { Folder, FolderOpen, Plus, RefreshCw, Download, ChevronLeft, ChevronRight, X, Tag as TagIcon, Check } from 'lucide-react';
+import { Folder, FolderOpen, Plus, RefreshCw, Download, ChevronLeft, ChevronRight, X, Tag as TagIcon, Check, Clock, Home } from 'lucide-react';
 import { SearchInput, BookshelfSkeleton } from './ui/CustomUI';
 
 interface BookshelfProps {
   vaultPath: string;
+  rootPath: string;
+  rootName: string;
   books: Book[];
   tags: string[];
   isLoading?: boolean;
@@ -13,14 +15,20 @@ interface BookshelfProps {
   onEditBook: (book: Book) => void;
   onRefresh: () => void;
   onChangeVault: () => void;
+  onSelectRoot: () => void;
+  onOpenTransfer: () => void;
   onCreateBook: () => void;
   onExportZip: () => void;
 }
 
 const PAGE_SIZE = 12;
 
+type BookSortMode = 'created' | 'recent' | 'title';
+
 export const Bookshelf: React.FC<BookshelfProps> = ({
   vaultPath,
+  rootPath,
+  rootName,
   books,
   tags,
   isLoading = false,
@@ -28,10 +36,13 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
   onEditBook,
   onRefresh,
   onChangeVault,
+  onSelectRoot,
   onCreateBook,
   onExportZip,
 }) => {
   const [selectedTag, setSelectedTag] = useState<string>('All');
+  const [sortMode, setSortMode] = useState<BookSortMode>('created');
+  const [recentOnly, setRecentOnly] = useState<boolean>(false);
   const [search, setSearch] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [isTagsModalOpen, setIsTagsModalOpen] = useState<boolean>(false);
@@ -60,7 +71,7 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
   // Reset pagination to page 1 whenever search, filter, or vault changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedTag, search, vaultPath]);
+  }, [selectedTag, search, vaultPath, sortMode, recentOnly]);
 
   const workspaceName = useMemo(() => {
     if (!vaultPath) return 'Workspace';
@@ -69,10 +80,23 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
     return parts[parts.length - 1] || vaultPath;
   }, [vaultPath]);
 
-  // Books sorted latest created to oldest
+  // Optional sorting: Newest, Recently Opened, or Title.
   const sortedBooks = useMemo(() => {
-    return [...books].sort((a, b) => b.meta.createdAt - a.meta.createdAt);
-  }, [books]);
+    const list = [...books];
+    if (sortMode === 'recent') {
+      list.sort((a, b) => {
+        const aRecent = a.meta.lastOpenedAt || 0;
+        const bRecent = b.meta.lastOpenedAt || 0;
+        if (aRecent !== bRecent) return bRecent - aRecent;
+        return b.meta.createdAt - a.meta.createdAt;
+      });
+    } else if (sortMode === 'title') {
+      list.sort((a, b) => a.meta.title.localeCompare(b.meta.title, undefined, { sensitivity: 'base' }));
+    } else {
+      list.sort((a, b) => b.meta.createdAt - a.meta.createdAt);
+    }
+    return list;
+  }, [books, sortMode]);
 
   const filteredBooks = useMemo(() => {
     return sortedBooks.filter((b) => {
@@ -81,9 +105,10 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
         search.trim() === '' ||
         b.meta.title.toLowerCase().includes(search.toLowerCase()) ||
         b.meta.description.toLowerCase().includes(search.toLowerCase());
-      return matchTag && matchSearch;
+      const matchRecent = !recentOnly || (b.meta.lastOpenedAt || 0) > 0;
+      return matchTag && matchSearch && matchRecent;
     });
-  }, [sortedBooks, selectedTag, search]);
+  }, [sortedBooks, selectedTag, search, recentOnly]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBooks.length / PAGE_SIZE));
   const currentBooks = useMemo(() => {
@@ -104,6 +129,39 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
     return tags.filter((t) => t.toLowerCase().includes(q));
   }, [tags, tagModalSearch]);
 
+  if (!rootPath) {
+    return (
+      <div className="flex h-full flex-col overflow-hidden bg-[#030712] text-slate-100">
+        <header className="flex h-14 items-center justify-between border-b border-slate-800/80 bg-[#070b14] px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-800/80 text-slate-400 shadow-sm">
+              <Home size={17} />
+            </div>
+            <div>
+              <h1 className="text-sm font-bold text-slate-200">Root Directory Required</h1>
+              <p className="text-[11px] text-slate-500">Choose a root folder before creating workspaces</p>
+            </div>
+          </div>
+        </header>
+        <main className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/60 text-slate-500 shadow-inner">
+            <Home size={30} className="text-indigo-400" />
+          </div>
+          <h2 className="mt-4 text-base font-bold text-white">Select a Root Directory</h2>
+          <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
+            Your root directory can have any name. Every non-hidden subfolder inside it automatically becomes a workspace, and all workspaces live strictly inside the root.
+          </p>
+          <button
+            onClick={onSelectRoot}
+            className="mt-5 flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500"
+          >
+            <FolderOpen size={15} /> Choose Root Directory
+          </button>
+        </main>
+      </div>
+    );
+  }
+
   if (!vaultPath) {
     return (
       <div className="flex h-full flex-col overflow-hidden bg-[#030712] text-slate-100">
@@ -113,31 +171,25 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
               <Folder size={17} />
             </div>
             <div>
-              <h1 className="text-sm font-bold text-slate-200">No Workspace Open</h1>
-              <p className="text-[11px] text-slate-500">Open a folder to start managing notebooks</p>
+              <h1 className="text-sm font-bold text-slate-200">{rootName || 'Root'}</h1>
+              <p className="truncate font-mono text-[11px] text-slate-500">{rootPath}</p>
             </div>
           </div>
           <button
-            onClick={onChangeVault}
-            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-indigo-600/30 transition hover:bg-indigo-500"
+            onClick={onSelectRoot}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
           >
-            <FolderOpen size={14} /> Open Folder
+            <Home size={14} /> Change Root
           </button>
         </header>
         <main className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/60 text-slate-500 shadow-inner">
             <FolderOpen size={30} className="text-indigo-400" />
           </div>
-          <h2 className="mt-4 text-base font-bold text-white">No Workspace Open</h2>
+          <h2 className="mt-4 text-base font-bold text-white">No Workspace Selected</h2>
           <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-400">
-            Open an existing folder on your computer to view notebooks, chapters, and interactive companions.
+            Create a workspace folder inside your root directory ({rootName}) or add an existing folder to it. Every non-hidden subfolder becomes a workspace automatically.
           </p>
-          <button
-            onClick={onChangeVault}
-            className="mt-5 flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500"
-          >
-            <FolderOpen size={15} /> Open Workspace Folder
-          </button>
         </main>
       </div>
     );
@@ -231,12 +283,36 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
           )}
         </div>
 
-        <SearchInput
-          value={search}
-          onChange={setSearch}
-          placeholder="Search notebooks..."
-          className="w-56 shrink-0"
-        />
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRecentOnly((v) => !v)}
+            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
+              recentOnly
+                ? 'border-indigo-500/50 bg-indigo-600/25 text-indigo-200'
+                : 'border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white'
+            }`}
+            title="Show only recently opened notebooks"
+          >
+            <Clock size={12} /> Recent
+          </button>
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as BookSortMode)}
+            className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-[11px] font-medium text-slate-300 outline-none transition hover:bg-slate-800 focus:border-indigo-500"
+            title="Sort notebooks"
+          >
+            <option value="created">Newest</option>
+            <option value="recent">Recently Opened</option>
+            <option value="title">Title (A-Z)</option>
+          </select>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Search notebooks..."
+            className="w-48 shrink-0"
+          />
+        </div>
       </div>
 
       {/* Grid of Books with Skeleton fallback */}
@@ -262,16 +338,16 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
         {!isLoading && filteredBooks.length === 0 && (
           <div className="mt-20 flex flex-col items-center justify-center text-center">
             <p className="text-sm font-semibold text-slate-300">
-              {search || selectedTag !== 'All'
+              {search || selectedTag !== 'All' || recentOnly
                 ? 'No matching notebooks found'
                 : 'No notebooks in this workspace'}
             </p>
             <p className="mt-1 max-w-xs text-xs text-slate-500">
-              {search || selectedTag !== 'All'
-                ? 'Try adjusting your search query or tag filters.'
+              {search || selectedTag !== 'All' || recentOnly
+                ? 'Try adjusting your search query, tag filters, or recently opened filter.'
                 : 'Create a notebook to start organizing chapters and companion visuals.'}
             </p>
-            {!search && selectedTag === 'All' && (
+            {!search && selectedTag === 'All' && !recentOnly && (
               <button
                 onClick={onCreateBook}
                 className="mt-4 flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-indigo-600/30 transition hover:bg-indigo-500"

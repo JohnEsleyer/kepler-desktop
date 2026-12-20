@@ -30,6 +30,7 @@ import { AutoFocusPlugin } from '@lexical/react/LexicalAutoFocusPlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPlugin';
 import { ListPlugin } from '@lexical/react/LexicalListPlugin';
+import { CheckListPlugin } from '@lexical/react/LexicalCheckListPlugin';
 import { LinkPlugin } from '@lexical/react/LexicalLinkPlugin';
 import {
   TRANSFORMERS,
@@ -49,7 +50,7 @@ import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext
 import { HeadingNode, QuoteNode, $createHeadingNode, $createQuoteNode } from '@lexical/rich-text';
 import { $setBlocksType } from '@lexical/selection';
 import { TableNode, TableCellNode, TableRowNode, $isTableNode } from '@lexical/table';
-import { ListItemNode, ListNode, INSERT_UNORDERED_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND } from '@lexical/list';
+import { ListItemNode, ListNode, INSERT_UNORDERED_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_CHECK_LIST_COMMAND } from '@lexical/list';
 import { CodeHighlightNode, CodeNode, registerCodeHighlighting, $isCodeNode, $createCodeNode } from '@lexical/code';
 import { AutoLinkNode, LinkNode } from '@lexical/link';
 import { HorizontalRuleNode } from '@lexical/react/LexicalHorizontalRuleNode';
@@ -74,6 +75,7 @@ import {
   Braces,
   List,
   ListOrdered,
+  ListChecks,
   Quote,
   Save,
   CheckCircle,
@@ -110,6 +112,7 @@ const editorTheme = {
   list: {
     ul: 'editor-ul',
     ol: 'editor-ol',
+    checklist: 'editor-checklist',
     listitem: 'editor-listitem',
     nested: {
       listitem: 'editor-nested-listitem',
@@ -489,6 +492,14 @@ function EditorBridge({
           </button>
           <button
             type="button"
+            onClick={() => editor.dispatchCommand(INSERT_CHECK_LIST_COMMAND, undefined)}
+            className="rounded p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            title="Checklist / To-do"
+          >
+            <ListChecks size={15} />
+          </button>
+          <button
+            type="button"
             onClick={() => setBlock('quote')}
             className="rounded p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
             title="Quote"
@@ -581,6 +592,7 @@ function EditorBridge({
           <HistoryPlugin />
           <AutoFocusPlugin />
           <ListPlugin />
+          <CheckListPlugin />
           <LinkPlugin />
           <HorizontalRulePlugin />
           <TablePlugin />
