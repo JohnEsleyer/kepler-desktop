@@ -33,6 +33,7 @@ import { ListPlugin } from '@lexical/react/LexicalListPlugin';
 import { CheckListPlugin } from '@lexical/react/LexicalCheckListPlugin';
 import { LinkPlugin } from '@lexical/react/LexicalLinkPlugin';
 import {
+  CHECK_LIST,
   TRANSFORMERS,
   $convertToMarkdownString,
 } from '@lexical/markdown';
@@ -100,7 +101,7 @@ const CODE_LANGUAGES = [
   { label: 'Markdown', value: 'markdown' },
 ];
 
-const EDITOR_TRANSFORMERS = [TABLE_TRANSFORMER, PAGE_TRANSFORMER, HR_TRANSFORMER, MATH_TRANSFORMER, ...TRANSFORMERS];
+const EDITOR_TRANSFORMERS = [TABLE_TRANSFORMER, PAGE_TRANSFORMER, HR_TRANSFORMER, MATH_TRANSFORMER, CHECK_LIST, ...TRANSFORMERS];
 
 const editorTheme = {
   paragraph: 'editor-paragraph',
