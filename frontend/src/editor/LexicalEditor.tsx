@@ -193,6 +193,9 @@ function EditorBridge({
   const fileNameRef = useRef(fileName);
   fileNameRef.current = fileName;
 
+  const isRawViewRef = useRef(isRawView);
+  isRawViewRef.current = isRawView;
+
   // Track if content has actually been edited by the user
   const isDirtyRef = useRef(false);
 
@@ -350,18 +353,45 @@ function EditorBridge({
     };
   }, [editor]);
 
-  // Listen for direct subpage insertion command from Slash menu
+  // Listen for direct subpage insertion command from Slash menu.
+  // Runs synchronously (discrete) and hands the updated markdown back so the
+  // parent can save the reference BEFORE navigating into the new subpage.
   useEffect(() => {
     const handleInsertPageNode = (e: Event) => {
-      const ce = e as CustomEvent<{ subpageId: string; title: string }>;
-      const { subpageId, title } = ce.detail;
-      editor.update(() => {
-        const selection = $getSelection();
-        if ($isRangeSelection(selection)) {
+      if (isRawViewRef.current) return;
+      const ce = e as CustomEvent<{
+        subpageId: string;
+        title: string;
+        onInserted?: (markdown: string) => void;
+      }>;
+      const { subpageId, title, onInserted } = ce.detail;
+      editor.update(
+        () => {
           const pageNode = $createPageNode(subpageId, title);
-          selection.insertNodes([pageNode, $createTextNode(' ')]);
-        }
-      });
+          const selection = $getSelection();
+          if ($isRangeSelection(selection)) {
+            selection.insertNodes([pageNode, $createTextNode(' ')]);
+          } else {
+            const p = $createParagraphNode();
+            p.append(pageNode, $createTextNode(' '));
+            $getRoot().append(p);
+          }
+        },
+        { discrete: true }
+      );
+      const updatedMarkdown = editor
+        .getEditorState()
+        .read(() => $convertToMarkdownString(EDITOR_TRANSFORMERS));
+      if (autosaveTimer.current) {
+        window.clearTimeout(autosaveTimer.current);
+        autosaveTimer.current = null;
+      }
+      isDirtyRef.current = false;
+      if (onInserted) {
+        onInserted(updatedMarkdown);
+      } else {
+        onSaveRef.current(fileNameRef.current, updatedMarkdown);
+      }
     };
 
     window.addEventListener('kepler:insert-page-node', handleInsertPageNode);

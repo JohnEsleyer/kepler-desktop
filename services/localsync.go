@@ -3,6 +3,7 @@ package services
 import (
 	"archive/zip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,11 +53,44 @@ type TransferProgress struct {
 	Message string `json:"message"`
 }
 
+var errTransferRefused = errors.New("Transfer was refused by the receiving device.")
+
+// IncomingTransferState is emitted on the "sync:incoming" Wails event.
+type IncomingTransferState struct {
+	ID             string `json:"id"`
+	SenderName     string `json:"senderName"`
+	SenderPlatform string `json:"senderPlatform"`
+	RootName       string `json:"rootName"`
+	Phase          string `json:"phase"` // pending | receiving | installing | done | refused | error
+	ReceivedBytes  int64  `json:"receivedBytes"`
+	TotalBytes     int64  `json:"totalBytes"`
+	Percent        int    `json:"percent"` // -1 = indeterminate
+	Message        string `json:"message"`
+}
+
+type incomingController struct {
+	id         string
+	decisionCh chan bool
+	decided    sync.Once
+	cancelled  atomic.Bool
+}
+
+func (c *incomingController) decide(accept bool) {
+	c.decided.Do(func() {
+		if !accept {
+			c.cancelled.Store(true)
+		}
+		c.decisionCh <- accept
+	})
+}
+
 type LocalSyncService struct {
-	vault     *VaultService
-	deviceID  string
-	startOnce sync.Once
-	httpSrv   *http.Server
+	vault          *VaultService
+	deviceID       string
+	startOnce      sync.Once
+	httpSrv        *http.Server
+	incomingMu     sync.Mutex
+	activeIncoming *incomingController
 }
 
 func NewLocalSyncService(vault *VaultService) *LocalSyncService {
@@ -80,6 +115,43 @@ func (l *LocalSyncService) emitProgress(phase string, percent int, message strin
 		Percent: percent,
 		Message: message,
 	})
+}
+
+func (l *LocalSyncService) emitIncoming(state IncomingTransferState) {
+	if l.vault == nil {
+		return
+	}
+	l.vault.appMu.RLock()
+	app := l.vault.app
+	l.vault.appMu.RUnlock()
+	if app != nil {
+		app.Event.Emit("sync:incoming", state)
+	}
+}
+
+// AcceptIncomingTransfer approves an active pending LAN transfer.
+func (l *LocalSyncService) AcceptIncomingTransfer(id string) bool {
+	l.incomingMu.Lock()
+	ctrl := l.activeIncoming
+	l.incomingMu.Unlock()
+	if ctrl == nil || ctrl.id != id || ctrl.cancelled.Load() {
+		return false
+	}
+	ctrl.decide(true)
+	return true
+}
+
+// RefuseIncomingTransfer refuses or cancels an active incoming LAN transfer.
+func (l *LocalSyncService) RefuseIncomingTransfer(id string) bool {
+	l.incomingMu.Lock()
+	ctrl := l.activeIncoming
+	l.incomingMu.Unlock()
+	if ctrl == nil || ctrl.id != id {
+		return false
+	}
+	ctrl.cancelled.Store(true)
+	ctrl.decide(false)
+	return true
 }
 
 func localDeviceName() string {
@@ -214,34 +286,180 @@ func (l *LocalSyncService) handleTransfer(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	ctrl := &incomingController{
+		id:         fmt.Sprintf("in-%d", time.Now().UnixNano()),
+		decisionCh: make(chan bool, 1),
+	}
+	l.incomingMu.Lock()
+	if l.activeIncoming != nil {
+		l.incomingMu.Unlock()
+		writeJSONError(w, http.StatusConflict, "Another transfer is currently in progress on the receiving device.")
+		return
+	}
+	l.activeIncoming = ctrl
+	l.incomingMu.Unlock()
+	defer func() {
+		l.incomingMu.Lock()
+		if l.activeIncoming == ctrl {
+			l.activeIncoming = nil
+		}
+		l.incomingMu.Unlock()
+	}()
+
+	remoteHost, _, _ := net.SplitHostPort(r.RemoteAddr)
+	senderName, err := url.QueryUnescape(r.Header.Get("X-Kepler-Sender-Name"))
+	if err != nil {
+		senderName = r.Header.Get("X-Kepler-Sender-Name")
+	}
+	senderName = strings.TrimSpace(senderName)
+	if senderName == "" {
+		if remoteHost != "" {
+			senderName = "Device (" + remoteHost + ")"
+		} else {
+			senderName = "Nearby Device"
+		}
+	}
+	senderPlatform, err := url.QueryUnescape(r.Header.Get("X-Kepler-Sender-Platform"))
+	if err != nil {
+		senderPlatform = r.Header.Get("X-Kepler-Sender-Platform")
+	}
+	senderPlatform = strings.TrimSpace(senderPlatform)
+	totalBytes := r.ContentLength
+
+	update := func(phase string, received int64, percent int, msg string) {
+		l.emitIncoming(IncomingTransferState{
+			ID:             ctrl.id,
+			SenderName:     senderName,
+			SenderPlatform: senderPlatform,
+			RootName:       localRootName,
+			Phase:          phase,
+			ReceivedBytes:  received,
+			TotalBytes:     totalBytes,
+			Percent:        percent,
+			Message:        msg,
+		})
+	}
+
+	update("pending", 0, -1, fmt.Sprintf("Incoming transfer from %s. Accepting will replace all data in \"%s\".", senderName, localRootName))
+
+	// Wait for user approval or refusal (5-minute timeout).
+	timer := time.NewTimer(5 * time.Minute)
+	defer timer.Stop()
+	select {
+	case accepted := <-ctrl.decisionCh:
+		if !accepted || ctrl.cancelled.Load() {
+			update("refused", 0, 0, errTransferRefused.Error())
+			writeJSONError(w, http.StatusForbidden, errTransferRefused.Error())
+			return
+		}
+	case <-timer.C:
+		msg := "Transfer timed out waiting for approval on the receiving device."
+		update("refused", 0, 0, msg)
+		writeJSONError(w, http.StatusForbidden, msg)
+		return
+	case <-r.Context().Done():
+		update("error", 0, 0, "Sender disconnected.")
+		return
+	}
+
 	parentDir := filepath.Dir(rootPath)
 	if err := os.MkdirAll(parentDir, 0755); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "cannot prepare receiver directory: "+err.Error())
+		msg := "cannot prepare receiver directory: " + err.Error()
+		update("error", 0, 0, msg)
+		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
 
 	tempZip, err := os.CreateTemp(parentDir, ".kepler-transfer-*.zip")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "cannot create temporary archive: "+err.Error())
+		msg := "cannot create temporary archive: " + err.Error()
+		update("error", 0, 0, msg)
+		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
 	tempZipPath := tempZip.Name()
 	defer os.Remove(tempZipPath)
 
-	written, err := io.Copy(tempZip, r.Body)
-	closeErr := tempZip.Close()
-	if err != nil || closeErr != nil {
-		writeJSONError(w, http.StatusBadRequest, "failed to receive archive")
+	initPct := -1
+	if totalBytes > 0 {
+		initPct = 0
+	}
+	update("receiving", 0, initPct, fmt.Sprintf("Receiving state from %s...", senderName))
+
+	buf := make([]byte, 64*1024)
+	var written int64
+	lastPct := -2
+	var lastEmitBytes int64
+	for {
+		if ctrl.cancelled.Load() {
+			_ = tempZip.Close()
+			update("refused", written, 0, errTransferRefused.Error())
+			writeJSONError(w, http.StatusForbidden, errTransferRefused.Error())
+			return
+		}
+		n, readErr := r.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := tempZip.Write(buf[:n]); writeErr != nil {
+				_ = tempZip.Close()
+				msg := "failed to write received archive"
+				update("error", written, 0, msg)
+				writeJSONError(w, http.StatusInternalServerError, msg)
+				return
+			}
+			written += int64(n)
+			pct := -1
+			if totalBytes > 0 {
+				pct = int(written * 100 / totalBytes)
+				if pct > 100 {
+					pct = 100
+				}
+			}
+			if pct != lastPct || written-lastEmitBytes >= 128*1024 {
+				lastPct = pct
+				lastEmitBytes = written
+				update("receiving", written, pct, fmt.Sprintf("Receiving state from %s...", senderName))
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			_ = tempZip.Close()
+			msg := "failed to receive archive"
+			update("error", written, 0, msg)
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+	if err := tempZip.Close(); err != nil {
+		msg := "failed to finalize received archive"
+		update("error", written, 0, msg)
+		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
 
-	files, err := extractZipAtomically(tempZipPath, rootPath)
+	if ctrl.cancelled.Load() {
+		update("refused", written, 0, errTransferRefused.Error())
+		writeJSONError(w, http.StatusForbidden, errTransferRefused.Error())
+		return
+	}
+
+	update("installing", written, -1, "Installing received state...")
+	files, err := extractZipAtomically(tempZipPath, rootPath, &ctrl.cancelled)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to install received state: "+err.Error())
+		if errors.Is(err, errTransferRefused) {
+			update("refused", written, 0, errTransferRefused.Error())
+			writeJSONError(w, http.StatusForbidden, errTransferRefused.Error())
+			return
+		}
+		msg := "failed to install received state: " + err.Error()
+		update("error", written, 0, msg)
+		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
 
 	l.vault.ReloadAfterSync()
+	update("done", written, 100, fmt.Sprintf("Received %d file(s) from %s. Local state has been replaced.", files, senderName))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(TransferResult{
 		Success:        true,
@@ -252,10 +470,7 @@ func (l *LocalSyncService) handleTransfer(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// extractZipAtomically extracts zipPath into a sibling temp directory and then
-// atomically swaps it into place at rootPath. Existing receiver data is erased
-// and replaced by the sender's state. Guards against Zip Slip path traversal.
-func extractZipAtomically(zipPath, rootPath string) (int, error) {
+func extractZipAtomically(zipPath, rootPath string, cancelled *atomic.Bool) (int, error) {
 	parent := filepath.Dir(rootPath)
 	stageDir, err := os.MkdirTemp(parent, ".kepler-sync-stage-*")
 	if err != nil {
@@ -276,6 +491,9 @@ func extractZipAtomically(zipPath, rootPath string) (int, error) {
 
 	count := 0
 	for _, f := range zr.File {
+		if cancelled != nil && cancelled.Load() {
+			return 0, errTransferRefused
+		}
 		name := filepath.FromSlash(f.Name)
 		clean := filepath.Clean(name)
 		if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || clean == ".." {
@@ -528,6 +746,8 @@ func (l *LocalSyncService) TransferToDevice(host string, port int) (TransferResu
 	}
 	req.Header.Set("Content-Type", "application/zip")
 	req.Header.Set("X-Kepler-Root-Name", url.QueryEscape(localRootName))
+	req.Header.Set("X-Kepler-Sender-Name", url.QueryEscape(localDeviceName()))
+	req.Header.Set("X-Kepler-Sender-Platform", url.QueryEscape(runtime.GOOS+"/"+runtime.GOARCH))
 	req.ContentLength = totalBytes
 
 	l.emitProgress("sending", 50, "Sending state to target device...")

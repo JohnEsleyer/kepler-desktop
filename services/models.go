@@ -137,6 +137,17 @@ type WorkspaceEntry struct {
 	BookCount int    `json:"bookCount"`
 }
 
+type RootBookEntry struct {
+	ID            string   `json:"id"`
+	Title         string   `json:"title"`
+	Description   string   `json:"description"`
+	Tags          []string `json:"tags"`
+	WorkspaceName string   `json:"workspaceName"`
+	WorkspacePath string   `json:"workspacePath"`
+	BookPath      string   `json:"bookPath"`
+	ChapterCount  int      `json:"chapterCount"`
+}
+
 type VaultScanResult struct {
 	VaultPath       string           `json:"vaultPath"`
 	RootPath        string           `json:"rootPath"`

@@ -10,6 +10,7 @@ import { ArrowLeft, HelpCircle, Eye, Plus, BookOpen, PanelLeftClose, PanelLeftOp
 
 interface WorkspaceProps {
   book: Book;
+  workspaceName: string;
   onBack: () => void;
   onRefresh: () => void;
   initialChapterIndex?: number;
@@ -38,6 +39,7 @@ function extractFirstLineTitle(markdown: string, fallbackName: string, idx: numb
 
 export const Workspace: React.FC<WorkspaceProps> = ({
   book,
+  workspaceName,
   onBack,
   onRefresh,
   initialChapterIndex = 0,
@@ -139,16 +141,52 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       try {
         const cleanTitle = title.trim();
         const sp = await VaultAPI.createSubpage(book.path, cleanTitle);
+        const refLink = `[${cleanTitle}](kepler-page://${sp.id})`;
+        const parentSubpage = subpageStack.length > 0 ? subpageStack[subpageStack.length - 1] : null;
+        const parentChapter = activeChapter;
 
-        // 1. Dispatch event to active Lexical instance to insert the PageNode live
+        // 1. Synchronously insert the PageNode into the active Lexical editor
+        //    and capture the serialized parent markdown before unmounting it.
+        let insertedMarkdown: string | null = null;
         window.dispatchEvent(
           new CustomEvent('kepler:insert-page-node', {
-            detail: { subpageId: sp.id, title: cleanTitle },
+            detail: {
+              subpageId: sp.id,
+              title: cleanTitle,
+              onInserted: (md: string) => {
+                insertedMarkdown = md;
+              },
+            },
           })
         );
 
-        // 2. Immediately auto-navigate down the tree into the new subpage
-        setSubpageStack((prev) => [...prev, { id: sp.id, title: sp.title, content: sp.content }]);
+        // 2. Persist the parent reference BEFORE navigating so the new subpage
+        //    is never orphaned even if the editor was in raw mode or blurred.
+        const ensureRef = (raw: string): string => {
+          if (raw.includes(`kepler-page://${sp.id}`)) return raw;
+          const base = raw.trimEnd();
+          return base ? `${base}\n\n${refLink}\n` : `${refLink}\n`;
+        };
+
+        if (parentSubpage) {
+          const finalParentMd = ensureRef(insertedMarkdown ?? parentSubpage.content ?? '');
+          parentSubpage.content = finalParentMd;
+          await VaultAPI.saveSubpage(book.path, parentSubpage.id, finalParentMd);
+          setSubpageStack((prev) => [
+            ...prev.map((item) =>
+              item.id === parentSubpage.id ? { ...item, content: finalParentMd } : item
+            ),
+            { id: sp.id, title: sp.title, content: sp.content },
+          ]);
+        } else if (parentChapter) {
+          const finalParentMd = ensureRef(insertedMarkdown ?? parentChapter.content ?? '');
+          parentChapter.content = finalParentMd;
+          await VaultAPI.saveChapter(book.path, parentChapter.fileName, finalParentMd);
+          setSubpageStack((prev) => [...prev, { id: sp.id, title: sp.title, content: sp.content }]);
+        } else {
+          setSubpageStack((prev) => [...prev, { id: sp.id, title: sp.title, content: sp.content }]);
+        }
+
         onRefresh();
       } catch (err) {
         console.error('Failed to create subpage:', err);
@@ -428,7 +466,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             <span className="text-xs font-semibold">Bookshelf</span>
           </button>
           <div className="h-4 w-[1px] bg-slate-800" />
-          <h1 className="max-w-sm truncate text-sm font-bold text-white">{book.meta.title}</h1>
+          <h1 className="max-w-sm truncate text-sm font-bold text-white">{workspaceName} / {book.meta.title}</h1>
         </div>
 
         {/* View toggles */}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { TabItem } from '../../types/vault';
-import { BookOpen, X, Home, PanelLeft, Layers, Settings } from 'lucide-react';
+import { BookOpen, X, Home, PanelLeft, Layers, Search, Settings } from 'lucide-react';
 
 interface UniversalTabBarProps {
   tabs: TabItem[];
@@ -10,6 +10,7 @@ interface UniversalTabBarProps {
   onCloseAllTabs: () => void;
   onHomeClick: () => void;
   onToggleSidebar: () => void;
+  onOpenCommandPalette?: () => void;
   onOpenWorkspaceSettings?: () => void;
   isSidebarOpen: boolean;
 }
@@ -22,6 +23,7 @@ export const UniversalTabBar: React.FC<UniversalTabBarProps> = ({
   onCloseAllTabs,
   onHomeClick,
   onToggleSidebar,
+  onOpenCommandPalette,
   onOpenWorkspaceSettings,
   isSidebarOpen,
 }) => {
@@ -93,6 +95,17 @@ export const UniversalTabBar: React.FC<UniversalTabBarProps> = ({
           >
             <Layers size={12} className="opacity-70" />
             <span>Clear Tabs</span>
+          </button>
+        )}
+
+        {onOpenCommandPalette && (
+          <button
+            onClick={onOpenCommandPalette}
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-800/80 bg-slate-900/60 px-2 py-1 text-[11px] font-medium text-slate-400 transition hover:border-indigo-500/40 hover:bg-slate-800 hover:text-white"
+            title="Search Root Workspaces & Notebooks (Ctrl+Shift+P)"
+          >
+            <Search size={12} />
+            <span className="hidden font-mono text-[10px] text-slate-500 sm:inline">Ctrl+Shift+P</span>
           </button>
         )}
 

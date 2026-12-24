@@ -1,4 +1,4 @@
-import { BookMeta, ChapterViewMode, VaultScanResult } from '../types/vault';
+import { BookMeta, ChapterViewMode, RootBookEntry, VaultScanResult } from '../types/vault';
 import { Call } from '@wailsio/runtime';
 
 export const VaultAPI = {
@@ -25,6 +25,9 @@ export const VaultAPI = {
   },
   scanVault: async (): Promise<VaultScanResult> => {
     return (await Call.ByName('changeme/services.VaultService.ScanVault')) as VaultScanResult;
+  },
+  listRootNotebooks: async (): Promise<RootBookEntry[]> => {
+    return (await Call.ByName('changeme/services.VaultService.ListRootNotebooks')) as RootBookEntry[];
   },
   getActiveVault: async (): Promise<string> => {
     return (await Call.ByName('changeme/services.VaultService.GetActiveVault')) as string;
@@ -143,6 +146,18 @@ export interface TransferProgress {
   message: string;
 }
 
+export interface IncomingTransferState {
+  id: string;
+  senderName: string;
+  senderPlatform: string;
+  rootName: string;
+  phase: 'pending' | 'receiving' | 'installing' | 'done' | 'refused' | 'error';
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+}
+
 export const LocalSyncAPI = {
   getLocalInfo: async (): Promise<DiscoveredDevice> => {
     return (await Call.ByName('changeme/services.LocalSyncService.GetLocalInfo')) as DiscoveredDevice;
@@ -152,5 +167,11 @@ export const LocalSyncAPI = {
   },
   transferToDevice: async (host: string, port: number): Promise<TransferResult> => {
     return (await Call.ByName('changeme/services.LocalSyncService.TransferToDevice', host, port)) as TransferResult;
+  },
+  acceptIncomingTransfer: async (id: string): Promise<boolean> => {
+    return (await Call.ByName('changeme/services.LocalSyncService.AcceptIncomingTransfer', id)) as boolean;
+  },
+  refuseIncomingTransfer: async (id: string): Promise<boolean> => {
+    return (await Call.ByName('changeme/services.LocalSyncService.RefuseIncomingTransfer', id)) as boolean;
   },
 };

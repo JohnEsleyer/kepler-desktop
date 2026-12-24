@@ -36,9 +36,26 @@ export const BookSettingsModal: React.FC<BookSettingsModalProps> = ({
     initialMeta?.showTitleOnCover !== undefined ? initialMeta.showTitleOnCover : true
   );
   const [coverImage, setCoverImage] = useState<string | null>(initialMeta?.coverImage || null);
+  const [svgInput, setSvgInput] = useState('');
   const [imageError, setImageError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const normalizeSvgToDataUri = (raw: string): string | null => {
+    let cleaned = raw.trim();
+    if (!cleaned) return null;
+    // Strip optional markdown code fences (```svg ... ``` or ```xml ... ```)
+    cleaned = cleaned.replace(/^```(?:svg|xml)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const startIdx = cleaned.search(/<svg[\s>]/i);
+    const endIdx = cleaned.toLowerCase().lastIndexOf('</svg>');
+    if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) return null;
+    let svg = cleaned.slice(startIdx, endIdx + 6).trim();
+    // Ensure xmlns is present so browsers render the SVG inside <img>.
+    if (!/xmlns\s*=/i.test(svg.slice(0, svg.indexOf('>') + 1))) {
+      svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -48,17 +65,33 @@ export const BookSettingsModal: React.FC<BookSettingsModalProps> = ({
     setCoverPreset(initialMeta?.coverPreset || 'celestial');
     setShowTitleOnCover(initialMeta?.showTitleOnCover !== undefined ? initialMeta.showTitleOnCover : true);
     setCoverImage(initialMeta?.coverImage || null);
+    setSvgInput('');
     setImageError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [isOpen, initialMeta?.id]);
 
   if (!isOpen) return null;
 
+  const handleSvgChange = (val: string) => {
+    setSvgInput(val);
+    if (!val.trim()) {
+      setImageError(null);
+      return;
+    }
+    const uri = normalizeSvgToDataUri(val);
+    if (uri) {
+      setCoverImage(uri);
+      setImageError(null);
+    } else {
+      setImageError('Paste valid SVG markup containing <svg ...>...</svg>.');
+    }
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setImageError('Please choose an image file (JPEG, PNG, WebP).');
+      setImageError('Please choose an image file (JPEG, PNG, WebP, SVG).');
       return;
     }
     if (file.size > 8 * 1024 * 1024) {
@@ -66,6 +99,7 @@ export const BookSettingsModal: React.FC<BookSettingsModalProps> = ({
       return;
     }
     setImageError(null);
+    setSvgInput('');
     const reader = new FileReader();
     reader.onload = (event) => {
       setCoverImage(event.target?.result as string);
@@ -174,6 +208,8 @@ export const BookSettingsModal: React.FC<BookSettingsModalProps> = ({
                     type="button"
                     onClick={() => {
                       setCoverImage(null);
+                      setSvgInput('');
+                      setImageError(null);
                       if (fileInputRef.current) fileInputRef.current.value = '';
                     }}
                     className="text-xs text-rose-400 hover:underline"
@@ -181,6 +217,19 @@ export const BookSettingsModal: React.FC<BookSettingsModalProps> = ({
                     Remove Cover
                   </button>
                 )}
+              </div>
+
+              <div className="mt-3">
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  Or paste SVG code
+                </label>
+                <textarea
+                  rows={3}
+                  value={svgInput}
+                  onChange={(e) => handleSvgChange(e.target.value)}
+                  placeholder={'<svg viewBox="0 0 1000 1440" xmlns="http://www.w3.org/2000/svg">...</svg>'}
+                  className="w-full resize-y rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-[11px] text-indigo-200 placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                />
               </div>
 
               {imageError && <p className="mt-2 text-[11px] text-rose-400">{imageError}</p>}

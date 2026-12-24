@@ -62,6 +62,17 @@ export interface WorkspaceEntry {
 
 export type ChapterViewMode = 'editor_full' | 'split' | 'companion_full';
 
+export interface RootBookEntry {
+  id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  workspaceName: string;
+  workspacePath: string;
+  bookPath: string;
+  chapterCount: number;
+}
+
 export interface VaultScanResult {
   vaultPath: string;
   rootPath: string;
@@ -79,4 +90,5 @@ export interface TabItem {
   bookPath: string;
   title: string;
   activeChapterIndex: number;
+  lastOpenedAt?: number;
 }

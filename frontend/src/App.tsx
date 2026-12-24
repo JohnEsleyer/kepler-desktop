@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { VaultAPI } from './services/vaultBridge';
-import { Book, VaultScanResult, TabItem } from './types/vault';
+import { VaultAPI, LocalSyncAPI, IncomingTransferState } from './services/vaultBridge';
+import { Book, RootBookEntry, VaultScanResult, TabItem } from './types/vault';
 import { Bookshelf } from './components/Bookshelf';
 import { Workspace } from './components/Workspace';
 import { WorkspaceSidebar } from './components/navigation/WorkspaceSidebar';
@@ -10,6 +10,8 @@ import { WorkspaceSettingsModal } from './components/modals/WorkspaceSettingsMod
 import { ActivityLogsPage } from './components/ActivityLogsPage';
 import { DialogProvider, useDialog } from './components/ui/CustomUI';
 import { DeviceTransferModal } from './components/modals/DeviceTransferModal';
+import { IncomingTransferModal } from './components/modals/IncomingTransferModal';
+import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
 import { Events } from '@wailsio/runtime';
 
 const TABS_STORAGE_KEY = 'kepler:open_tabs';
@@ -83,6 +85,35 @@ function AppContent() {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isWorkspaceSettingsOpen, setIsWorkspaceSettingsOpen] = useState<boolean>(false);
   const [isTransferOpen, setIsTransferOpen] = useState<boolean>(false);
+  const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
+  const [incomingTransfer, setIncomingTransfer] = useState<IncomingTransferState | null>(null);
+
+  // Global Ctrl+Shift+P / Cmd+Shift+P shortcut for root workspace/notebook search palette.
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown, true);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
+  }, []);
+
+  useEffect(() => {
+    const off = Events.On('sync:incoming', (event: any) => {
+      const payload = (Array.isArray(event?.data) ? event.data[0] : event?.data) as IncomingTransferState | undefined;
+      if (!payload || !payload.id) return;
+      setIncomingTransfer(payload);
+      if (payload.phase === 'done') {
+        void loadVault();
+      }
+    });
+    return () => {
+      if (typeof off === 'function') off();
+    };
+  }, []);
   const [isActivityLogsOpen, setIsActivityLogsOpen] = useState<boolean>(false);
 
   const mergeBooksIntoCache = (books: Book[]) => {
@@ -112,7 +143,7 @@ function AppContent() {
         });
         setActiveTabId((cur) => {
           if (cur && !cleaned.some((t) => t.id === cur)) {
-            return cleaned.length > 0 ? cleaned[cleaned.length - 1].id : null;
+            return cleaned.length > 0 ? cleaned[0].id : null;
           }
           return cur;
         });
@@ -206,7 +237,7 @@ function AppContent() {
         const remaining = prev.filter((t) => t.workspacePath !== path);
         setActiveTabId((current) => {
           if (current && !remaining.some((t) => t.id === current)) {
-            return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
+            return remaining.length > 0 ? remaining[0].id : null;
           }
           return current;
         });
@@ -236,7 +267,7 @@ function AppContent() {
         const remaining = prev.filter((t) => t.workspacePath !== path);
         setActiveTabId((current) => {
           if (current && !remaining.some((t) => t.id === current)) {
-            return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
+            return remaining.length > 0 ? remaining[0].id : null;
           }
           return current;
         });
@@ -290,8 +321,8 @@ function AppContent() {
     await handleOpenFolder();
   };
 
-  const handleOpenBook = (book: Book) => {
-    const workspacePath = scanResult?.vaultPath || '';
+  const handleOpenBook = (book: Book, workspacePathOverride?: string) => {
+    const workspacePath = workspacePathOverride ?? scanResult?.vaultPath ?? '';
     const existing = tabs.find(
       (t) => t.bookId === book.meta.id && t.bookPath === book.path
     );
@@ -311,6 +342,14 @@ function AppContent() {
     );
 
     if (existing) {
+      // Queue/MRU order: move the most recently opened tab to the leftmost position.
+      setTabs((prev) => {
+        const current = prev.find((t) => t.id === existing.id) || existing;
+        return [
+          { ...current, title: book.meta.title, lastOpenedAt: openedAt },
+          ...prev.filter((t) => t.id !== existing.id),
+        ];
+      });
       setActiveTabId(existing.id);
       return;
     }
@@ -323,14 +362,49 @@ function AppContent() {
       bookPath: book.path,
       title: book.meta.title,
       activeChapterIndex: lastChapterIndex,
+      lastOpenedAt: openedAt,
     };
-    setTabs((prev) => [...prev, newTab]);
+    setTabs((prev) => [newTab, ...prev]);
     setActiveTabId(newTab.id);
+  };
+
+  const handleOpenBookFromPalette = async (entry: RootBookEntry) => {
+    setIsActivityLogsOpen(false);
+    try {
+      let targetBooks = scanResult?.books || [];
+      if (!scanResult || scanResult.vaultPath !== entry.workspacePath) {
+        setLoading(true);
+        const res = await VaultAPI.switchWorkspace(entry.workspacePath);
+        setScanResult(res);
+        mergeBooksIntoCache(res.books);
+        targetBooks = res.books;
+      }
+      const matched =
+        targetBooks.find((b) => b.path === entry.bookPath) ||
+        targetBooks.find((b) => b.meta.id === entry.id) ||
+        bookCache[entry.bookPath];
+      if (matched) {
+        handleOpenBook(matched, entry.workspacePath);
+      } else {
+        showAlert('Notebook Not Found', `Could not open "${entry.title}" inside "${entry.workspaceName}".`);
+      }
+    } catch (e) {
+      showAlert('Error', `Could not open notebook: ${e}`);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSelectTab = async (tabId: string) => {
     setIsActivityLogsOpen(false);
     const tab = tabs.find((t) => t.id === tabId);
+    const now = Date.now();
+    // Move the selected tab to the front (left) so tabs stay ordered by most recently opened.
+    setTabs((prev) => {
+      const target = prev.find((t) => t.id === tabId);
+      if (!target) return prev;
+      return [{ ...target, lastOpenedAt: now }, ...prev.filter((t) => t.id !== tabId)];
+    });
     if (tab && scanResult && tab.workspacePath && tab.workspacePath !== scanResult.vaultPath) {
       try {
         const res = await VaultAPI.switchWorkspace(tab.workspacePath);
@@ -348,7 +422,7 @@ function AppContent() {
     const nextTabs = tabs.filter((t) => t.id !== tabId);
     setTabs(nextTabs);
     if (activeTabId === tabId) {
-      setActiveTabId(nextTabs.length > 0 ? nextTabs[nextTabs.length - 1].id : null);
+      setActiveTabId(nextTabs.length > 0 ? nextTabs[0].id : null);
     }
   };
 
@@ -446,6 +520,7 @@ function AppContent() {
           setActiveTabId(null);
         }}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+        onOpenCommandPalette={() => setIsPaletteOpen(true)}
         onOpenWorkspaceSettings={() => setIsWorkspaceSettingsOpen(true)}
         isSidebarOpen={isSidebarOpen}
       />
@@ -477,6 +552,10 @@ function AppContent() {
               <Workspace
                 key={activeBook.meta.id}
                 book={activeBook}
+                workspaceName={
+                  scanResult?.workspaces.find((workspace) => workspace.path === activeTab?.workspacePath)?.name ||
+                  activeTab?.workspacePath.split(/[\\/]/).filter(Boolean).pop() || 'Workspace'
+                }
                 initialChapterIndex={activeTab?.activeChapterIndex ?? 0}
                 onChapterChange={(index) => {
                   if (!activeTab) return;
@@ -575,6 +654,24 @@ function AppContent() {
         rootName={scanResult?.rootName || ''}
         onClose={() => setIsTransferOpen(false)}
         onTransferComplete={loadVault}
+      />
+
+      <IncomingTransferModal
+        state={incomingTransfer}
+        onAccept={(id) => { void LocalSyncAPI.acceptIncomingTransfer(id); }}
+        onRefuse={(id) => { void LocalSyncAPI.refuseIncomingTransfer(id); }}
+        onDismiss={() => setIncomingTransfer(null)}
+      />
+
+      <CommandPaletteModal
+        isOpen={isPaletteOpen}
+        rootPath={scanResult?.rootPath || ''}
+        rootName={scanResult?.rootName || ''}
+        workspaces={scanResult?.workspaces || []}
+        activeWorkspace={scanResult?.activeWorkspace || ''}
+        onClose={() => setIsPaletteOpen(false)}
+        onSelectWorkspace={handleSwitchWorkspace}
+        onSelectNotebook={handleOpenBookFromPalette}
       />
     </div>
   );

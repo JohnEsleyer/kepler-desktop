@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -347,11 +348,50 @@ func sniffImageMime(b []byte) string {
 		return "image/webp"
 	case len(b) >= 6 && string(b[0:3]) == "GIF":
 		return "image/gif"
-	case len(b) >= 4 && string(b[0:4]) == "<svg":
-		return "image/svg+xml"
-	default:
-		return "image/png"
 	}
+	headLen := len(b)
+	if headLen > 1024 {
+		headLen = 1024
+	}
+	head := strings.ToLower(strings.TrimSpace(string(b[:headLen])))
+	if strings.HasPrefix(head, "<svg") || strings.HasPrefix(head, "<?xml") || strings.Contains(head, "<svg") {
+		return "image/svg+xml"
+	}
+	return "image/png"
+}
+
+// decodeCoverData decodes base64 data URIs, UTF-8/URL-encoded SVG data URIs,
+// or raw SVG markup into raw file bytes for extensionless book.cover storage.
+func decodeCoverData(raw string) ([]byte, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, false
+	}
+	if strings.HasPrefix(trimmed, "data:") {
+		comma := strings.IndexByte(trimmed, ',')
+		if comma == -1 {
+			return nil, false
+		}
+		meta := strings.ToLower(trimmed[:comma])
+		payload := trimmed[comma+1:]
+		if strings.Contains(meta, ";base64") {
+			decoded, err := base64.StdEncoding.DecodeString(payload)
+			if err != nil {
+				return nil, false
+			}
+			return decoded, true
+		}
+		if unescaped, err := url.PathUnescape(payload); err == nil {
+			return []byte(unescaped), true
+		}
+		return []byte(payload), true
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "<svg") || strings.HasPrefix(lower, "<?xml") ||
+		(strings.Contains(lower, "<svg") && strings.Contains(lower, "</svg>")) {
+		return []byte(trimmed), true
+	}
+	return nil, false
 }
 
 type workspacesConfig struct {
@@ -925,6 +965,81 @@ func (s *VaultService) ScanVault() (*VaultScanResult, error) {
 	}, nil
 }
 
+// ListRootNotebooks returns a lightweight index of all notebooks across every
+// workspace under the active root directory for the Ctrl+Shift+P palette.
+func (s *VaultService) ListRootNotebooks() ([]RootBookEntry, error) {
+	s.mu.RLock()
+	rootPath := s.rootPath
+	s.mu.RUnlock()
+	if rootPath == "" {
+		return []RootBookEntry{}, nil
+	}
+
+	wsPaths := listWorkspacesUnderRoot(rootPath)
+	results := make([]RootBookEntry, 0)
+	for _, wsPath := range wsPaths {
+		wsName := filepath.Base(wsPath)
+		entries, err := os.ReadDir(wsPath)
+		if err != nil {
+			continue
+		}
+		for _, d := range entries {
+			if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
+				continue
+			}
+			bookDir := filepath.Join(wsPath, d.Name())
+			meta := BookMeta{Title: d.Name()}
+			if raw, err := os.ReadFile(filepath.Join(bookDir, "book.json")); err == nil {
+				_ = json.Unmarshal(raw, &meta)
+			}
+			if meta.ID == "" {
+				meta.ID = "book-" + d.Name()
+			}
+			if meta.Title == "" {
+				meta.Title = d.Name()
+			}
+			if meta.Tags == nil {
+				meta.Tags = []string{}
+			}
+			chCount := 0
+			if chEntries, err := os.ReadDir(filepath.Join(bookDir, "chapters")); err == nil {
+				for _, ce := range chEntries {
+					if !ce.IsDir() && strings.HasSuffix(strings.ToLower(ce.Name()), ".md") {
+						chCount++
+					}
+				}
+			}
+			if chCount == 0 {
+				if rootEntries, err := os.ReadDir(bookDir); err == nil {
+					for _, re := range rootEntries {
+						if !re.IsDir() && strings.HasSuffix(strings.ToLower(re.Name()), ".md") {
+							chCount++
+						}
+					}
+				}
+			}
+			results = append(results, RootBookEntry{
+				ID:            meta.ID,
+				Title:         meta.Title,
+				Description:   meta.Description,
+				Tags:          meta.Tags,
+				WorkspaceName: wsName,
+				WorkspacePath: wsPath,
+				BookPath:      bookDir,
+				ChapterCount:  chCount,
+			})
+		}
+	}
+
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].WorkspaceName != results[j].WorkspaceName {
+			return naturalLess(strings.ToLower(results[i].WorkspaceName), strings.ToLower(results[j].WorkspaceName))
+		}
+		return naturalLess(strings.ToLower(results[i].Title), strings.ToLower(results[j].Title))
+	})
+	return results, nil
+}
+
 // TouchBookOpened records the last-opened timestamp in book.json.
 func (s *VaultService) TouchBookOpened(bookPath string) error {
 	metaFile := filepath.Join(bookPath, "book.json")
@@ -1002,17 +1117,13 @@ func (s *VaultService) UpdateBookMeta(bookPath string, meta BookMeta) error {
 	metaFile := filepath.Join(bookPath, "book.json")
 	meta.UpdatedAt = time.Now().UnixMilli()
 
-	if meta.CoverImage != nil && strings.HasPrefix(*meta.CoverImage, "data:") {
-		idx := strings.Index(*meta.CoverImage, ";base64,")
-		if idx != -1 {
-			rawDecoded, decErr := base64.StdEncoding.DecodeString((*meta.CoverImage)[idx+8:])
-			if decErr == nil {
-				// Always store covers as the extensionless book.cover so the
-				// Android gallery/MediaScanner never indexes notebook folders.
-				coverFileName := "book.cover"
-				_ = os.WriteFile(filepath.Join(bookPath, coverFileName), rawDecoded, 0644)
-				meta.CoverImage = &coverFileName
-			}
+	if meta.CoverImage != nil && *meta.CoverImage != "" {
+		if rawDecoded, ok := decodeCoverData(*meta.CoverImage); ok {
+			// Always store covers as the extensionless book.cover so the
+			// Android gallery/MediaScanner never indexes notebook folders.
+			coverFileName := "book.cover"
+			_ = os.WriteFile(filepath.Join(bookPath, coverFileName), rawDecoded, 0644)
+			meta.CoverImage = &coverFileName
 		}
 	}
 
@@ -1052,15 +1163,11 @@ func (s *VaultService) CreateBook(title, description, tags, preset string, showT
 	}
 
 	var coverImageFile *string
-	if coverDataUri != "" && strings.HasPrefix(coverDataUri, "data:") {
-		idx := strings.Index(coverDataUri, ";base64,")
-		if idx != -1 {
-			rawDecoded, decErr := base64.StdEncoding.DecodeString(coverDataUri[idx+8:])
-			if decErr == nil {
-				fn := "book.cover"
-				if writeErr := os.WriteFile(filepath.Join(bookDir, fn), rawDecoded, 0644); writeErr == nil {
-					coverImageFile = &fn
-				}
+	if coverDataUri != "" {
+		if rawDecoded, ok := decodeCoverData(coverDataUri); ok {
+			fn := "book.cover"
+			if writeErr := os.WriteFile(filepath.Join(bookDir, fn), rawDecoded, 0644); writeErr == nil {
+				coverImageFile = &fn
 			}
 		}
 	}
