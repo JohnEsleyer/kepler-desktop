@@ -40,8 +40,8 @@ func main() {
 	}
 
 	app := application.New(application.Options{
-		Name:        "kepler",
-		Description: "Kepler - Offline Knowledge & Interactive Vault",
+		Name:        "kepler-journal",
+		Description: "Kepler Journal - Offline Knowledge & Interactive Vault",
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
@@ -54,7 +54,7 @@ func main() {
 	vaultService.SetApp(app)
 
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "Kepler",
+		Title:            "Kepler Journal",
 		Width:            1380,
 		Height:           880,
 		BackgroundColour: application.NewRGB(3, 7, 18),

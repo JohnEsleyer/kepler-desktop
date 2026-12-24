@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kepler - automatic system installer for Linux and macOS.
+# Kepler Journal - automatic system installer for Linux and macOS.
 #
 # Usage after installation:
-#   kepler                         # open the previously active workspace
-#   kepler .                       # open the current directory as a workspace
-#   kepler Documents/physics       # open (or switch to) a workspace folder
+#   kepler-journal                         # open the previously active workspace
+#   kepler-journal .                       # open the current directory as a workspace
+#   kepler-journal Documents/physics       # open (or switch to) a workspace folder
 #
-# Existing workspaces remain available in Kepler's left sidebar.
+# Existing workspaces remain available in Kepler Journal's left sidebar.
 
-APP_NAME="Kepler"
-BIN_NAME="kepler"
+APP_NAME="Kepler Journal"
+BIN_NAME="kepler-journal"
+OLD_BIN_NAME="kepler"
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -19,7 +20,7 @@ warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 echo "=================================================="
-echo "          Kepler Installation Script"
+echo "       Kepler Journal Installation Script"
 echo "=================================================="
 
 # ---------------------------------------------------------------------------
@@ -72,6 +73,24 @@ fi
 
 mkdir -p "$INSTALL_DIR" 2>/dev/null || true
 
+info "Removing old $OLD_BIN_NAME installation if present..."
+for old_bin in "/usr/local/bin/$OLD_BIN_NAME" "${HOME}/.local/bin/$OLD_BIN_NAME"; do
+  if [ -e "$old_bin" ] || [ -L "$old_bin" ]; then
+    if [ -w "$(dirname "$old_bin")" ]; then
+      rm -f "$old_bin"
+      info "Removed old binary: $old_bin"
+    elif [ "$USE_SUDO" -eq 1 ]; then
+      sudo rm -f "$old_bin"
+      info "Removed old binary: $old_bin"
+    else
+      warn "Could not remove old binary $old_bin (insufficient permissions)."
+    fi
+  fi
+done
+if [ -f "$PROJECT_DIR/$OLD_BIN_NAME" ]; then
+  rm -f "$PROJECT_DIR/$OLD_BIN_NAME"
+fi
+
 info "Installing binary to $INSTALL_DIR/$BIN_NAME..."
 if [ "$USE_SUDO" -eq 1 ]; then
   sudo install -m 755 "$BIN_NAME" "$INSTALL_DIR/$BIN_NAME"
@@ -99,28 +118,37 @@ if [ "$(uname -s)" = "Linux" ]; then
   DESKTOP_DIR="${HOME}/.local/share/applications"
   mkdir -p "$ICON_DIR" "$DESKTOP_DIR"
 
-  if [ -f "$ICON_SRC" ]; then
-    cp "$ICON_SRC" "$ICON_DIR/kepler.svg"
+  if [ -e "$DESKTOP_DIR/$OLD_BIN_NAME.desktop" ]; then
+    rm -f "$DESKTOP_DIR/$OLD_BIN_NAME.desktop"
+    info "Removed old desktop launcher: $DESKTOP_DIR/$OLD_BIN_NAME.desktop"
+  fi
+  if [ -e "$ICON_DIR/$OLD_BIN_NAME.svg" ]; then
+    rm -f "$ICON_DIR/$OLD_BIN_NAME.svg"
+    info "Removed old icon: $ICON_DIR/$OLD_BIN_NAME.svg"
   fi
 
-  cat > "$DESKTOP_DIR/kepler.desktop" <<EOF
+  if [ -f "$ICON_SRC" ]; then
+    cp "$ICON_SRC" "$ICON_DIR/$BIN_NAME.svg"
+  fi
+
+  cat > "$DESKTOP_DIR/$BIN_NAME.desktop" <<EOF
 [Desktop Entry]
 Name=$APP_NAME
-Comment=Kepler - Offline Knowledge & Interactive Vault
+Comment=Kepler Journal - Offline Knowledge & Interactive Vault
 Exec=$INSTALL_DIR/$BIN_NAME %F
-Icon=kepler
+Icon=$BIN_NAME
 Terminal=false
 Type=Application
 Categories=Office;Development;Education;Utility;
 MimeType=inode/directory;
-StartupWMClass=kepler
+StartupWMClass=$BIN_NAME
 EOF
-  chmod 644 "$DESKTOP_DIR/kepler.desktop"
+  chmod 644 "$DESKTOP_DIR/$BIN_NAME.desktop"
 
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
   command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 
-  info "Desktop launcher created at $DESKTOP_DIR/kepler.desktop"
+  info "Desktop launcher created at $DESKTOP_DIR/$BIN_NAME.desktop"
 fi
 
 # Generate an application PNG when an SVG converter is available.
@@ -135,8 +163,8 @@ echo "=================================================="
 echo "          Installation Complete!"
 echo "=================================================="
 echo ""
-echo "Run Kepler from any terminal:"
-echo "  kepler                       # open the previous workspace"
-echo "  kepler .                     # open the current folder as a workspace"
-echo "  kepler Documents/notebooks   # open a specific workspace"
+echo "Run Kepler Journal from any terminal:"
+echo "  kepler-journal                       # open the previous workspace"
+echo "  kepler-journal .                     # open the current folder as a workspace"
+echo "  kepler-journal Documents/notebooks   # open a specific workspace"
 echo ""
