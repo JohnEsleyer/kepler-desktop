@@ -148,11 +148,20 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   if (!isOpen) return null;
 
-  const completeWorkspace = (ws: WorkspaceEntry) => {
-    setQuery(`${ws.name}/`);
-    setSelectedIndex(0);
-    inputRef.current?.focus();
-  };
+const autocompleteWorkspace = (ws: WorkspaceEntry) => {
+const next = ws.name;
+setQuery(next);
+setSelectedIndex(0);
+requestAnimationFrame(() => {
+inputRef.current?.focus();
+inputRef.current?.setSelectionRange(next.length, next.length);
+});
+};
+const completeWorkspace = (ws: WorkspaceEntry) => {
+setQuery(ws.name + '/');
+setSelectedIndex(0);
+inputRef.current?.focus();
+};
 
   const handleConfirmSelection = () => {
     if (isNotebookMode) {
