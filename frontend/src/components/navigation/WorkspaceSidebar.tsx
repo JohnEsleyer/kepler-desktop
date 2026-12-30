@@ -107,7 +107,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   <Folder size={14} className={isActive ? 'text-indigo-400' : 'text-slate-500'} />
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-slate-200">{ws.name}</p>
-                    <p className="truncate font-mono text-[10px] text-slate-500">{ws.path}</p>
+                    <p className="truncate font-mono text-[10px] text-slate-500">
+                      {ws.bookCount} notebook{ws.bookCount === 1 ? '' : 's'}
+                    </p>
                   </div>
                 </div>
 

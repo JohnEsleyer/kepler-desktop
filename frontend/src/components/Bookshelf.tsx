@@ -1,11 +1,13 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Book } from '../types/vault';
 import { BookCard } from './BookCard';
+import { getTagStyle } from '../theme/tagTheme';
 import { Folder, FolderOpen, Plus, RefreshCw, Download, ChevronLeft, ChevronRight, X, Tag as TagIcon, Check, Clock, Home, ArrowUpDown } from 'lucide-react';
 import { SearchInput, BookshelfSkeleton, CustomSelect } from './ui/CustomUI';
 
 interface BookshelfProps {
   vaultPath: string;
+  activeWorkspaceName?: string;
   rootPath: string;
   rootName: string;
   books: Book[];
@@ -26,6 +28,7 @@ type BookSortMode = 'created' | 'recent' | 'title';
 
 export const Bookshelf: React.FC<BookshelfProps> = ({
   vaultPath,
+  activeWorkspaceName,
   rootPath,
   rootName,
   books,
@@ -73,11 +76,12 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
   }, [selectedTag, search, vaultPath, sortMode, recentOnly]);
 
   const workspaceName = useMemo(() => {
+    if (activeWorkspaceName && activeWorkspaceName.trim()) return activeWorkspaceName.trim();
     if (!vaultPath) return 'Workspace';
     const clean = vaultPath.replace(/[/\\]+$/, '');
     const parts = clean.split(/[/\\]/);
     return parts[parts.length - 1] || vaultPath;
-  }, [vaultPath]);
+  }, [activeWorkspaceName, vaultPath]);
 
   // Optional sorting: Newest, Recently Opened, or Title.
   const sortedBooks = useMemo(() => {
@@ -252,19 +256,22 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
             All ({books.length})
           </button>
 
-          {displayedTags.map((t) => (
-            <button
-              key={t}
-              onClick={() => setSelectedTag(t)}
-              className={`shrink-0 truncate rounded-full px-3 py-1 text-xs font-medium transition ${
-                selectedTag === t
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
+          {displayedTags.map((t) => {
+            const style = getTagStyle(t);
+            const isSelected = selectedTag === t;
+            return (
+              <button
+                key={t}
+                onClick={() => setSelectedTag(t)}
+                className={`flex shrink-0 items-center gap-1 truncate rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                  isSelected ? style.chipActive : style.chip
+                }`}
+              >
+                <TagIcon size={11} className={isSelected ? 'text-white' : style.icon} />
+                <span>{t}</span>
+              </button>
+            );
+          })}
 
           {/* Tag overflow trigger */}
           {hasOverflowTags && (
@@ -451,6 +458,7 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
                 {modalFilteredTags.map((tag) => {
                   const isSelected = selectedTag === tag;
                   const count = books.filter((b) => b.meta.tags.includes(tag)).length;
+                  const style = getTagStyle(tag);
                   return (
                     <button
                       key={tag}
@@ -459,21 +467,23 @@ export const Bookshelf: React.FC<BookshelfProps> = ({
                         setSelectedTag(tag);
                         setIsTagsModalOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
+                      className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition ${
                         isSelected
-                          ? 'bg-indigo-600/20 text-indigo-300 font-semibold border border-indigo-500/30'
-                          : 'text-slate-300 hover:bg-slate-800/60'
+                          ? `${style.modalRowActive} font-semibold`
+                          : 'border-transparent text-slate-300 hover:border-slate-800 hover:bg-slate-800/50'
                       }`}
                     >
-                      <span className="flex items-center gap-2">
-                        <TagIcon size={12} className={isSelected ? 'text-indigo-400' : 'text-slate-500'} />
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${style.badge}`}
+                      >
+                        <TagIcon size={10} className={style.icon} />
                         {tag}
                       </span>
                       <div className="flex items-center gap-2">
-                        <span className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                        <span className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                           {count}
                         </span>
-                        {isSelected && <Check size={14} className="text-indigo-400" />}
+                        {isSelected && <Check size={14} className={style.icon} />}
                       </div>
                     </button>
                   );

@@ -81,6 +81,7 @@ import {
   Save,
   CheckCircle,
   Loader2,
+  ArrowDown,
 } from 'lucide-react';
 
 const CODE_LANGUAGES = [
@@ -185,6 +186,9 @@ function EditorBridge({
   const [selectedLang, setSelectedLang] = useState<string>('javascript');
   const [isRawView, setIsRawView] = useState<boolean>(false);
   const [rawText, setRawText] = useState<string>('');
+  const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
+  const visualScrollRef = useRef<HTMLDivElement | null>(null);
+  const rawTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const autosaveTimer = useRef<number | null>(null);
   const statusTimer = useRef<number | null>(null);
   const onSaveRef = useRef(onSave);
@@ -198,6 +202,46 @@ function EditorBridge({
 
   // Track if content has actually been edited by the user
   const isDirtyRef = useRef(false);
+
+  const updateScrollBottomState = useCallback(() => {
+    const el = isRawViewRef.current ? rawTextareaRef.current : visualScrollRef.current;
+    if (!el) {
+      setShowScrollBottom(false);
+      return;
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 80);
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    const el = isRawViewRef.current ? rawTextareaRef.current : visualScrollRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: 'smooth',
+    });
+  }, []);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(updateScrollBottomState);
+    const el = isRawView ? rawTextareaRef.current : visualScrollRef.current;
+    let observer: ResizeObserver | undefined;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateScrollBottomState);
+      observer.observe(el);
+      if (el.firstElementChild) observer.observe(el.firstElementChild);
+    }
+    const removeUpdate = editor.registerUpdateListener(() => {
+      window.requestAnimationFrame(updateScrollBottomState);
+    });
+    window.addEventListener('resize', updateScrollBottomState);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      removeUpdate();
+      window.removeEventListener('resize', updateScrollBottomState);
+    };
+  }, [editor, isRawView, rawText, updateScrollBottomState]);
 
   // Register Prism syntax highlighting for code blocks.
   useEffect(() => {
@@ -585,57 +629,77 @@ function EditorBridge({
       </div>
 
       {/* Editor Content Area / Raw Source View */}
-      {isRawView ? (
-        <div className="flex flex-1 flex-col overflow-hidden p-4 bg-[#020617]">
-          <textarea
-            value={rawText}
-            onChange={(e) => {
-              const val = e.target.value;
-              setRawText(val);
-              isDirtyRef.current = true;
-              if (autosaveTimer.current) window.clearTimeout(autosaveTimer.current);
-              setSavedStatus('Saving...');
-              autosaveTimer.current = window.setTimeout(async () => {
-                try {
-                  await Promise.resolve(onSaveRef.current(fileNameRef.current, val));
-                  isDirtyRef.current = false;
-                  flashStatus('Saved in real-time');
-                } catch (err) {
-                  flashStatus('Autosave error');
-                }
-              }, 400);
-            }}
-            placeholder="Raw Markdown source..."
-            className="h-full w-full resize-none rounded-xl border border-slate-800 bg-[#030712] p-4 font-mono text-xs leading-relaxed text-slate-200 outline-none focus:border-indigo-500"
-          />
-        </div>
-      ) : (
-        <div className="relative w-full flex-1 overflow-y-auto px-6 py-6 pb-[60vh]">
-          <RichTextPlugin
-            contentEditable={<ContentEditable className="editor-input min-h-[70vh] w-full pb-[40vh] outline-none" />}
-            placeholder={
-              <div className="pointer-events-none absolute text-sm text-slate-600">
-                Type '/' for commands, or $latex$ for formulas...
-              </div>
-            }
-            ErrorBoundary={LexicalErrorBoundary}
-          />
-          <HistoryPlugin />
-          <AutoFocusPlugin />
-          <ListPlugin />
-          <CheckListPlugin />
-          <LinkPlugin />
-          <HorizontalRulePlugin />
-          <TablePlugin />
-          <TableMarkdownPlugin />
-          <TabIndentationPlugin />
-          <MarkdownShortcutPlugin transformers={EDITOR_TRANSFORMERS} />
-          <SlashCommandPlugin defaultCodeLanguage={selectedLang} />
-          <MathPlugin />
-          <PasteMarkdownPlugin transformers={EDITOR_TRANSFORMERS} />
-          <RawInlineCodePlugin />
-        </div>
-      )}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {isRawView ? (
+          <div className="flex flex-1 flex-col overflow-hidden p-4 bg-[#020617]">
+            <textarea
+              ref={rawTextareaRef}
+              onScroll={updateScrollBottomState}
+              value={rawText}
+              onChange={(e) => {
+                const val = e.target.value;
+                setRawText(val);
+                isDirtyRef.current = true;
+                if (autosaveTimer.current) window.clearTimeout(autosaveTimer.current);
+                setSavedStatus('Saving...');
+                autosaveTimer.current = window.setTimeout(async () => {
+                  try {
+                    await Promise.resolve(onSaveRef.current(fileNameRef.current, val));
+                    isDirtyRef.current = false;
+                    flashStatus('Saved in real-time');
+                  } catch (err) {
+                    flashStatus('Autosave error');
+                  }
+                }, 400);
+              }}
+              placeholder="Raw Markdown source..."
+              className="h-full w-full resize-none rounded-xl border border-slate-800 bg-[#030712] p-4 font-mono text-xs leading-relaxed text-slate-200 outline-none focus:border-indigo-500"
+            />
+          </div>
+        ) : (
+          <div
+            ref={visualScrollRef}
+            onScroll={updateScrollBottomState}
+            className="relative w-full flex-1 overflow-y-auto px-6 py-6 pb-[60vh]"
+          >
+            <RichTextPlugin
+              contentEditable={<ContentEditable className="editor-input min-h-[70vh] w-full pb-[40vh] outline-none" />}
+              placeholder={
+                <div className="pointer-events-none absolute text-sm text-slate-600">
+                  Type '/' for commands, or $latex$ for formulas...
+                </div>
+              }
+              ErrorBoundary={LexicalErrorBoundary}
+            />
+            <HistoryPlugin />
+            <AutoFocusPlugin />
+            <ListPlugin />
+            <CheckListPlugin />
+            <LinkPlugin />
+            <HorizontalRulePlugin />
+            <TablePlugin />
+            <TableMarkdownPlugin />
+            <TabIndentationPlugin />
+            <MarkdownShortcutPlugin transformers={EDITOR_TRANSFORMERS} />
+            <SlashCommandPlugin defaultCodeLanguage={selectedLang} />
+            <MathPlugin />
+            <PasteMarkdownPlugin transformers={EDITOR_TRANSFORMERS} />
+            <RawInlineCodePlugin />
+          </div>
+        )}
+
+        {showScrollBottom && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            title="Scroll to bottom"
+            aria-label="Scroll to bottom"
+            className="absolute bottom-5 right-5 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-indigo-500/60 bg-[#0b0f19]/95 text-indigo-400 shadow-lg shadow-black/50 backdrop-blur transition-all duration-150 hover:scale-105 hover:border-indigo-400 hover:bg-indigo-600/25 hover:text-indigo-200 active:scale-95"
+          >
+            <ArrowDown size={18} />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

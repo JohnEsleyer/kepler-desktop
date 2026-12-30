@@ -107,10 +107,14 @@ func NewLocalSyncService(vault *VaultService) *LocalSyncService {
 }
 
 func (l *LocalSyncService) emitProgress(phase string, percent int, message string) {
-	if l.vault == nil || l.vault.app == nil {
+	if l.vault == nil {
 		return
 	}
-	l.vault.app.Event.Emit("sync:progress", TransferProgress{
+	app := l.vault.getApp()
+	if app == nil {
+		return
+	}
+	app.Event.Emit("sync:progress", TransferProgress{
 		Phase:   phase,
 		Percent: percent,
 		Message: message,
@@ -269,12 +273,12 @@ func (l *LocalSyncService) handleTransfer(w http.ResponseWriter, r *http.Request
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if l.vault == nil || l.vault.GetRootDirectory() == "" {
-		writeJSONError(w, http.StatusConflict, "Receiver has no root directory configured. Select the same root directory name on both devices first.")
+	if l.vault == nil || l.vault.GetDBPath() == "" {
+		writeJSONError(w, http.StatusConflict, "Receiver database is not initialized.")
 		return
 	}
-	rootPath := l.vault.GetRootDirectory()
-	localRootName := filepath.Base(rootPath)
+	dbPath := l.vault.GetDBPath()
+	localRootName := l.vault.GetRootName()
 	senderRootName, err := url.QueryUnescape(r.Header.Get("X-Kepler-Root-Name"))
 	if err != nil {
 		senderRootName = r.Header.Get("X-Kepler-Root-Name")
@@ -362,7 +366,7 @@ func (l *LocalSyncService) handleTransfer(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	parentDir := filepath.Dir(rootPath)
+	parentDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(parentDir, 0755); err != nil {
 		msg := "cannot prepare receiver directory: " + err.Error()
 		update("error", 0, 0, msg)
@@ -370,9 +374,9 @@ func (l *LocalSyncService) handleTransfer(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	tempZip, err := os.CreateTemp(parentDir, ".kepler-transfer-*.zip")
+	tempZip, err := os.CreateTemp(parentDir, ".kepler-transfer-*.db")
 	if err != nil {
-		msg := "cannot create temporary archive: " + err.Error()
+		msg := "cannot create temporary database file: " + err.Error()
 		update("error", 0, 0, msg)
 		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
@@ -444,27 +448,28 @@ func (l *LocalSyncService) handleTransfer(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	update("installing", written, -1, "Installing received state...")
-	files, err := extractZipAtomically(tempZipPath, rootPath, &ctrl.cancelled)
-	if err != nil {
-		if errors.Is(err, errTransferRefused) {
-			update("refused", written, 0, errTransferRefused.Error())
-			writeJSONError(w, http.StatusForbidden, errTransferRefused.Error())
-			return
-		}
-		msg := "failed to install received state: " + err.Error()
+	update("installing", written, -1, "Validating and installing SQLite database...")
+	isSQLite, hdrErr := hasSQLiteHeader(tempZipPath)
+	if hdrErr != nil || !isSQLite {
+		msg := "received payload is not a SQLite database snapshot"
+		update("error", written, 0, msg)
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if err := l.vault.ReplaceDatabaseFromFile(tempZipPath); err != nil {
+		msg := "failed to install received database: " + err.Error()
 		update("error", written, 0, msg)
 		writeJSONError(w, http.StatusInternalServerError, msg)
 		return
 	}
 
 	l.vault.ReloadAfterSync()
-	update("done", written, 100, fmt.Sprintf("Received %d file(s) from %s. Local state has been replaced.", files, senderName))
+	update("done", written, 100, fmt.Sprintf("Received SQLite database from %s. Local state has been replaced.", senderName))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(TransferResult{
 		Success:        true,
-		Message:        "State received and replaced atomically.",
-		Files:          files,
+		Message:        "Database received and replaced atomically.",
+		Files:          1,
 		Bytes:          written,
 		TargetRootName: localRootName,
 	})
@@ -687,11 +692,10 @@ func (l *LocalSyncService) TransferToDevice(host string, port int) (TransferResu
 	if l.vault == nil {
 		return TransferResult{}, fmt.Errorf("vault service unavailable")
 	}
-	rootPath := l.vault.GetRootDirectory()
-	if rootPath == "" {
-		return TransferResult{}, fmt.Errorf("select a root directory on this device before transferring")
+	if l.vault.GetDBPath() == "" {
+		return TransferResult{}, fmt.Errorf("database is not initialized on this device")
 	}
-	localRootName := filepath.Base(rootPath)
+	localRootName := l.vault.GetRootName()
 
 	l.emitProgress("verifying", 5, "Checking target device...")
 	client := &http.Client{Timeout: 20 * time.Second}
@@ -715,15 +719,19 @@ func (l *LocalSyncService) TransferToDevice(host string, port int) (TransferResu
 		return TransferResult{}, fmt.Errorf("%s", errMsg)
 	}
 
-	l.emitProgress("compressing", 15, "Packaging state...")
-	zipPath, files, totalBytes, err := zipDirectoryToTemp(rootPath, func(pct int) {
-		l.emitProgress("compressing", 15+pct*35/100, "Packaging state...")
-	})
-	if err != nil {
+	l.emitProgress("compressing", 15, "Creating SQLite snapshot...")
+	zipPath := filepath.Join(os.TempDir(), fmt.Sprintf("kepler-snapshot-%d.db", time.Now().UnixNano()))
+	if err := l.vault.SnapshotDB(zipPath); err != nil {
 		l.emitProgress("error", 0, err.Error())
 		return TransferResult{}, err
 	}
 	defer os.Remove(zipPath)
+	stat, err := os.Stat(zipPath)
+	if err != nil {
+		return TransferResult{}, err
+	}
+	files := 1
+	totalBytes := stat.Size()
 
 	zipFile, err := os.Open(zipPath)
 	if err != nil {
@@ -744,7 +752,8 @@ func (l *LocalSyncService) TransferToDevice(host string, port int) (TransferResu
 	if err != nil {
 		return TransferResult{}, err
 	}
-	req.Header.Set("Content-Type", "application/zip")
+	req.Header.Set("Content-Type", "application/x-sqlite3")
+	req.Header.Set("X-Kepler-Format", "sqlite")
 	req.Header.Set("X-Kepler-Root-Name", url.QueryEscape(localRootName))
 	req.Header.Set("X-Kepler-Sender-Name", url.QueryEscape(localDeviceName()))
 	req.Header.Set("X-Kepler-Sender-Platform", url.QueryEscape(runtime.GOOS+"/"+runtime.GOARCH))

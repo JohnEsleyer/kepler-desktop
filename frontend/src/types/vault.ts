@@ -1,3 +1,8 @@
+export interface BookVolume {
+  number: number;
+  title: string;
+}
+
 export interface BookMeta {
   id: string;
   title: string;
@@ -11,6 +16,8 @@ export interface BookMeta {
   updatedAt: number;
   lastOpenedAt?: number;
   chapterDefaultViews?: Record<string, string>;
+  volumes?: BookVolume[];
+  chapterVolumes?: Record<string, number>;
 }
 
 export interface Chapter {
@@ -20,6 +27,7 @@ export interface Chapter {
   title: string;
   content: string;
   position: number;
+  volume?: number;
 }
 
 export interface Subpage {

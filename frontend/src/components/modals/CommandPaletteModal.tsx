@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, CornerDownLeft, Folder, Loader2, Search, Tag, X } from 'lucide-react';
 import { RootBookEntry, WorkspaceEntry } from '../../types/vault';
 import { VaultAPI } from '../../services/vaultBridge';
+import { getTagStyle } from '../../theme/tagTheme';
 
 interface CommandPaletteModalProps {
   isOpen: boolean;
@@ -408,15 +409,18 @@ return;
                           <span>
                             {book.chapterCount} ch
                           </span>
-                          {(book.tags || []).slice(0, 3).map((tag) => (
-                            <span
-                              key={tag}
-                              className="inline-flex items-center gap-0.5 rounded bg-slate-900/90 px-1.5 py-0.5 text-[9px] text-slate-400"
-                            >
-                              <Tag size={8} />
-                              {tag}
-                            </span>
-                          ))}
+                          {(book.tags || []).slice(0, 3).map((tag) => {
+                            const style = getTagStyle(tag);
+                            return (
+                              <span
+                                key={tag}
+                                className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[9px] font-medium ${style.badge}`}
+                              >
+                                <Tag size={8} className={style.icon} />
+                                {tag}
+                              </span>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>

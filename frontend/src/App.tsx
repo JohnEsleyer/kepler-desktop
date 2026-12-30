@@ -570,6 +570,9 @@ function AppContent() {
           ) : (
             <Bookshelf
               vaultPath={scanResult?.vaultPath || ''}
+              activeWorkspaceName={
+                scanResult?.workspaces.find((w) => w.path === scanResult?.activeWorkspace)?.name || ''
+              }
               rootPath={scanResult?.rootPath || ''}
               rootName={scanResult?.rootName || ''}
               books={scanResult?.books || []}

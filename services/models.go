@@ -39,24 +39,54 @@ func (f *flexibleInt64) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("invalid integer value %q", string(data))
 }
 
+type BookVolume struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+}
+
 func (m *BookMeta) UnmarshalJSON(data []byte) error {
+	type bookVolumeAlias struct {
+		Number flexibleInt64 `json:"number"`
+		Title  string        `json:"title"`
+	}
 	type bookMetaAlias struct {
-		ID                  string            `json:"id"`
-		Title               string            `json:"title"`
-		Description         string            `json:"description"`
-		CoverPreset         string            `json:"coverPreset"`
-		CoverImage          *string           `json:"coverImage"`
-		ShowTitleOnCover    bool              `json:"showTitleOnCover"`
-		Tags                []string          `json:"tags"`
-		IsPinned            bool              `json:"isPinned"`
-		CreatedAt           flexibleInt64     `json:"createdAt"`
-		UpdatedAt           flexibleInt64     `json:"updatedAt"`
-		LastOpenedAt        flexibleInt64     `json:"lastOpenedAt"`
-		ChapterDefaultViews map[string]string `json:"chapterDefaultViews"`
+		ID                  string                   `json:"id"`
+		Title               string                   `json:"title"`
+		Description         string                   `json:"description"`
+		CoverPreset         string                   `json:"coverPreset"`
+		CoverImage          *string                  `json:"coverImage"`
+		ShowTitleOnCover    bool                     `json:"showTitleOnCover"`
+		Tags                []string                 `json:"tags"`
+		IsPinned            bool                     `json:"isPinned"`
+		CreatedAt           flexibleInt64            `json:"createdAt"`
+		UpdatedAt           flexibleInt64            `json:"updatedAt"`
+		LastOpenedAt        flexibleInt64            `json:"lastOpenedAt"`
+		ChapterDefaultViews map[string]string        `json:"chapterDefaultViews"`
+		Volumes             []bookVolumeAlias        `json:"volumes"`
+		ChapterVolumes      map[string]flexibleInt64 `json:"chapterVolumes"`
 	}
 	var alias bookMetaAlias
 	if err := json.Unmarshal(data, &alias); err != nil {
 		return err
+	}
+	var vols []BookVolume
+	if len(alias.Volumes) > 0 {
+		vols = make([]BookVolume, 0, len(alias.Volumes))
+		for _, v := range alias.Volumes {
+			vols = append(vols, BookVolume{
+				Number: int(v.Number),
+				Title:  v.Title,
+			})
+		}
+	}
+	var chVols map[string]int
+	if len(alias.ChapterVolumes) > 0 {
+		chVols = make(map[string]int, len(alias.ChapterVolumes))
+		for k, v := range alias.ChapterVolumes {
+			if int(v) >= 1 {
+				chVols[k] = int(v)
+			}
+		}
 	}
 	*m = BookMeta{
 		ID:                  alias.ID,
@@ -71,6 +101,8 @@ func (m *BookMeta) UnmarshalJSON(data []byte) error {
 		UpdatedAt:           int64(alias.UpdatedAt),
 		LastOpenedAt:        int64(alias.LastOpenedAt),
 		ChapterDefaultViews: alias.ChapterDefaultViews,
+		Volumes:             vols,
+		ChapterVolumes:      chVols,
 	}
 	return nil
 }
@@ -88,6 +120,8 @@ type BookMeta struct {
 	UpdatedAt           int64             `json:"updatedAt"`
 	LastOpenedAt        int64             `json:"lastOpenedAt,omitempty"`
 	ChapterDefaultViews map[string]string `json:"chapterDefaultViews,omitempty"`
+	Volumes             []BookVolume      `json:"volumes,omitempty"`
+	ChapterVolumes      map[string]int    `json:"chapterVolumes,omitempty"`
 }
 
 type Chapter struct {
@@ -97,6 +131,7 @@ type Chapter struct {
 	Title    string `json:"title"`
 	Content  string `json:"content"`
 	Position int    `json:"position"`
+	Volume   int    `json:"volume"` // resolved at load time (>= 1)
 }
 
 type Subpage struct {

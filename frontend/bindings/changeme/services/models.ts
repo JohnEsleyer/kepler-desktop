@@ -27,6 +27,13 @@ export interface BookMeta {
     "updatedAt": number;
     "lastOpenedAt"?: number;
     "chapterDefaultViews"?: { [_ in string]?: string } | null;
+    "volumes"?: BookVolume[] | null;
+    "chapterVolumes"?: { [_ in string]?: number } | null;
+}
+
+export interface BookVolume {
+    "number": number;
+    "title": string;
 }
 
 export interface Chapter {
@@ -36,6 +43,11 @@ export interface Chapter {
     "title": string;
     "content": string;
     "position": number;
+
+    /**
+     * resolved at load time (>= 1)
+     */
+    "volume": number;
 }
 
 /**
@@ -62,6 +74,17 @@ export interface Question {
     "title": string;
     "answer": string;
     "position": number;
+}
+
+export interface RootBookEntry {
+    "id": string;
+    "title": string;
+    "description": string;
+    "tags": string[] | null;
+    "workspaceName": string;
+    "workspacePath": string;
+    "bookPath": string;
+    "chapterCount": number;
 }
 
 export interface Subpage {

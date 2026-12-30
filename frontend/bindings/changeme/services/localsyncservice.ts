@@ -10,6 +10,13 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * AcceptIncomingTransfer approves an active pending LAN transfer.
+ */
+export function AcceptIncomingTransfer(id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(807567178, id);
+}
+
+/**
  * DiscoverDevices broadcasts a discovery probe on the LAN and collects replies.
  */
 export function DiscoverDevices(): $CancellablePromise<$models.DeviceInfo[] | null> {
@@ -21,6 +28,13 @@ export function DiscoverDevices(): $CancellablePromise<$models.DeviceInfo[] | nu
  */
 export function GetLocalInfo(): $CancellablePromise<$models.DeviceInfo> {
     return $Call.ByID(2675880122);
+}
+
+/**
+ * RefuseIncomingTransfer refuses or cancels an active incoming LAN transfer.
+ */
+export function RefuseIncomingTransfer(id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(1948234878, id);
 }
 
 /**

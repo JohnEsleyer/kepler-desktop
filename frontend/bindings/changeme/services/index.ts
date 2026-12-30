@@ -11,10 +11,12 @@ export {
 export type {
     Book,
     BookMeta,
+    BookVolume,
     Chapter,
     DeviceInfo,
     OrphanSubpageResult,
     Question,
+    RootBookEntry,
     Subpage,
     TransferResult,
     VaultScanResult,

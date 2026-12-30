@@ -1,4 +1,4 @@
-import { BookMeta, ChapterViewMode, RootBookEntry, VaultScanResult } from '../types/vault';
+import { BookMeta, BookVolume, ChapterViewMode, RootBookEntry, VaultScanResult } from '../types/vault';
 import { Call } from '@wailsio/runtime';
 
 export const VaultAPI = {
@@ -50,8 +50,23 @@ export const VaultAPI = {
   saveChapter: async (bookPath: string, fileName: string, content: string): Promise<void> => {
     await Call.ByName('changeme/services.VaultService.SaveChapter', bookPath, fileName, content);
   },
-  createChapter: async (bookPath: string, title: string): Promise<string> => {
+  createChapter: async (bookPath: string, title: string, volume?: number): Promise<string> => {
+    if (volume !== undefined && volume >= 1) {
+      return (await Call.ByName('changeme/services.VaultService.CreateChapterInVolume', bookPath, title, volume)) as string;
+    }
     return (await Call.ByName('changeme/services.VaultService.CreateChapter', bookPath, title)) as string;
+  },
+  createVolume: async (bookPath: string, title: string): Promise<BookVolume> => {
+    return (await Call.ByName('changeme/services.VaultService.CreateVolume', bookPath, title)) as BookVolume;
+  },
+  renameVolume: async (bookPath: string, volumeNumber: number, newTitle: string): Promise<void> => {
+    await Call.ByName('changeme/services.VaultService.RenameVolume', bookPath, volumeNumber, newTitle);
+  },
+  deleteVolume: async (bookPath: string, volumeNumber: number): Promise<number> => {
+    return (await Call.ByName('changeme/services.VaultService.DeleteVolume', bookPath, volumeNumber)) as number;
+  },
+  moveChapterToVolume: async (bookPath: string, fileName: string, targetVolume: number): Promise<void> => {
+    await Call.ByName('changeme/services.VaultService.MoveChapterToVolume', bookPath, fileName, targetVolume);
   },
   deleteChapter: async (bookPath: string, fileName: string): Promise<void> => {
     await Call.ByName('changeme/services.VaultService.DeleteChapter', bookPath, fileName);

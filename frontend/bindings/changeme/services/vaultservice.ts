@@ -44,8 +44,24 @@ export function CreateChapter(bookPath: string, title: string): $CancellableProm
     return $Call.ByID(2781365950, bookPath, title);
 }
 
+/**
+ * CreateChapterInVolume creates a new chapter inside the flat chapters/ folder
+ * and assigns it to the given volume in book.json (when volume >= 1 or multiple
+ * volumes exist).
+ */
+export function CreateChapterInVolume(bookPath: string, title: string, volume: number): $CancellablePromise<string> {
+    return $Call.ByID(3137396203, bookPath, title, volume);
+}
+
 export function CreateSubpage(bookPath: string, initialTitle: string): $CancellablePromise<$models.Subpage> {
     return $Call.ByID(1096248954, bookPath, initialTitle);
+}
+
+/**
+ * CreateVolume creates a new volume in book.json and returns it.
+ */
+export function CreateVolume(bookPath: string, title: string): $CancellablePromise<$models.BookVolume | null> {
+    return $Call.ByID(2190795811, bookPath, title);
 }
 
 /**
@@ -70,6 +86,14 @@ export function DeleteSubpage(bookPath: string, subpageID: string): $Cancellable
 
 export function DeleteVisual(bookPath: string, fileName: string): $CancellablePromise<void> {
     return $Call.ByID(2059014882, bookPath, fileName);
+}
+
+/**
+ * DeleteVolume removes a volume, reassigning all of its chapters (and any stale
+ * chapterVolumes entries pointing to it) to the fallback volume.
+ */
+export function DeleteVolume(bookPath: string, volumeNumber: number): $CancellablePromise<number> {
+    return $Call.ByID(1385283808, bookPath, volumeNumber);
 }
 
 /**
@@ -112,6 +136,21 @@ export function GetSubpage(bookPath: string, subpageID: string): $CancellablePro
     return $Call.ByID(3033254676, bookPath, subpageID);
 }
 
+/**
+ * ListRootNotebooks returns a lightweight index of all notebooks across every
+ * workspace under the active root directory for the Ctrl+Shift+P palette.
+ */
+export function ListRootNotebooks(): $CancellablePromise<$models.RootBookEntry[] | null> {
+    return $Call.ByID(2329538537);
+}
+
+/**
+ * MoveChapterToVolume assigns a chapter to targetVolume inside book.json.
+ */
+export function MoveChapterToVolume(bookPath: string, fileName: string, targetVolume: number): $CancellablePromise<void> {
+    return $Call.ByID(141629886, bookPath, fileName, targetVolume);
+}
+
 export function OpenTerminalPath(targetPath: string): $CancellablePromise<string> {
     return $Call.ByID(1134889962, targetPath);
 }
@@ -122,6 +161,13 @@ export function OpenTerminalPath(targetPath: string): $CancellablePromise<string
  */
 export function ReloadAfterSync(): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(441481649);
+}
+
+/**
+ * RenameVolume updates the display title of an existing volume.
+ */
+export function RenameVolume(bookPath: string, volumeNumber: number, newTitle: string): $CancellablePromise<void> {
+    return $Call.ByID(3768681825, bookPath, volumeNumber, newTitle);
 }
 
 export function ReorderChapters(bookPath: string, fileNames: string[] | null): $CancellablePromise<void> {

@@ -1,8 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { Book, Chapter, ChapterViewMode } from '../types/vault';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Book, BookVolume, Chapter, ChapterViewMode } from '../types/vault';
 import { LexicalMarkdownEditor } from '../editor/LexicalEditor';
 import { VaultAPI } from '../services/vaultBridge';
-import { ChapterList } from './ChapterList';
+import { ChapterList, VolumeChapterItem } from './ChapterList';
+import {
+  fallbackVolumeAfterDelete,
+  nextVolumeNumber,
+  normalizeVolumes,
+  resolveChapterVolume,
+} from '../lib/volumes';
 import { QuestionsPane } from './QuestionsPane';
 import { VisualViewer } from './VisualViewer';
 import { useDialog } from './ui/CustomUI';
@@ -78,6 +84,15 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   // Live title overrides derived from the first line of each chapter note.
   const [chapterTitles, setChapterTitles] = useState<Record<string, string>>({});
 
+  // Notebook Volumes state (sidebar drawer volume + chapter search query).
+  const [drawerVolume, setDrawerVolume] = useState<number>(() => {
+    const vols = normalizeVolumes(book.meta.volumes, book.meta.chapterVolumes, book.chapters);
+    const initialCh = book.chapters[initialChapterIndex];
+    return resolveChapterVolume(initialCh, vols, book.meta.chapterVolumes);
+  });
+  const [chapterSearch, setChapterSearch] = useState<string>('');
+  const pendingSelectFileRef = useRef<string | null>(null);
+
   // Handle dragging left and right to expand or minimize the side panel
   useEffect(() => {
     if (!isDraggingDrawer) return;
@@ -116,6 +131,41 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   }, [book.chapters.length]);
 
   const activeChapter: Chapter | undefined = book.chapters[activeChapterIndex];
+
+  const volumes = useMemo(
+    () => normalizeVolumes(book.meta.volumes, book.meta.chapterVolumes, book.chapters),
+    [book.meta.volumes, book.meta.chapterVolumes, book.chapters]
+  );
+
+  // Keep drawerVolume pointing at an existing volume if volumes changed externally.
+  // Uses a functional update so selecting a just-created volume is not reset
+  // before the async refresh delivers the updated volumes list.
+  useEffect(() => {
+    setDrawerVolume((current) => {
+      if (volumes.some((v) => v.number === current)) return current;
+      const activeVol = resolveChapterVolume(activeChapter, volumes, book.meta.chapterVolumes);
+      return volumes.some((v) => v.number === activeVol) ? activeVol : volumes[0].number;
+    });
+  }, [volumes, activeChapter, book.meta.chapterVolumes]);
+
+  // Select newly created chapter once refresh delivers it.
+  useEffect(() => {
+    const targetFile = pendingSelectFileRef.current;
+    if (!targetFile) return;
+    const foundIdx = book.chapters.findIndex((c) => c.fileName === targetFile);
+    if (foundIdx !== -1) {
+      pendingSelectFileRef.current = null;
+      const createdCh = book.chapters[foundIdx];
+      const nextView = getDefaultViewForChapter(createdCh);
+      setActiveChapterIndex(foundIdx);
+      onChapterChange?.(foundIdx);
+      setViewMode(nextView);
+      const hasVisual = book.visuals.some((v) => v.assignedChapter === foundIdx + 1);
+      setRightDrawerMode(nextView === 'companion_full' || hasVisual ? 'visual' : 'none');
+      setDrawerVolume(resolveChapterVolume(createdCh, volumes, book.meta.chapterVolumes));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book.chapters, book.meta.chapterVolumes, volumes]);
 // Handle Subpage navigation & Creation triggers with auto-navigation and tree nesting
   useEffect(() => {
     const handleOpenSubpage = async (e: Event) => {
@@ -339,25 +389,187 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     }
   };
 
-  const chaptersWithLiveTitles = book.chapters.map((ch) => {
-    const liveTitle = chapterTitles[ch.fileName];
-    return liveTitle && liveTitle !== ch.title ? { ...ch, title: liveTitle } : ch;
-  });
+  const chaptersWithLiveTitles = useMemo(
+    () =>
+      book.chapters.map((ch) => {
+        const liveTitle = chapterTitles[ch.fileName];
+        return liveTitle && liveTitle !== ch.title ? { ...ch, title: liveTitle } : ch;
+      }),
+    [book.chapters, chapterTitles]
+  );
+
+  const volumeCounts = useMemo(() => {
+    const counts: Record<number, number> = {};
+    for (const v of volumes) counts[v.number] = 0;
+    for (const ch of chaptersWithLiveTitles) {
+      const volNum = resolveChapterVolume(ch, volumes, book.meta.chapterVolumes);
+      counts[volNum] = (counts[volNum] || 0) + 1;
+    }
+    return counts;
+  }, [chaptersWithLiveTitles, volumes, book.meta.chapterVolumes]);
+
+  const activeDrawerVolume: BookVolume = useMemo(
+    () => volumes.find((v) => v.number === drawerVolume) || volumes[0],
+    [volumes, drawerVolume]
+  );
+
+  const volumeChapters: VolumeChapterItem[] = useMemo(() => {
+    const list: VolumeChapterItem[] = [];
+    let volIdx = 0;
+    for (let gIdx = 0; gIdx < chaptersWithLiveTitles.length; gIdx++) {
+      const ch = chaptersWithLiveTitles[gIdx];
+      const volNum = resolveChapterVolume(ch, volumes, book.meta.chapterVolumes);
+      if (volNum === activeDrawerVolume.number) {
+        list.push({ chapter: ch, globalIndex: gIdx, volumeIndex: volIdx });
+        volIdx++;
+      }
+    }
+    return list;
+  }, [chaptersWithLiveTitles, volumes, book.meta.chapterVolumes, activeDrawerVolume.number]);
+
+  const otherVolumeMatch = useMemo(() => {
+    const q = chapterSearch.trim().toLowerCase();
+    if (!q) return null;
+    for (const vol of volumes) {
+      if (vol.number === activeDrawerVolume.number) continue;
+      let count = 0;
+      for (const ch of chaptersWithLiveTitles) {
+        const volNum = resolveChapterVolume(ch, volumes, book.meta.chapterVolumes);
+        if (volNum === vol.number && ch.title.toLowerCase().includes(q)) {
+          count++;
+        }
+      }
+      if (count > 0) return { volume: vol, count };
+    }
+    return null;
+  }, [chapterSearch, volumes, activeDrawerVolume.number, chaptersWithLiveTitles, book.meta.chapterVolumes]);
+
+  const activeChapterVolumeNum = resolveChapterVolume(
+    activeChapter,
+    volumes,
+    book.meta.chapterVolumes
+  );
+  const activeChapterVolumeTitle =
+    volumes.find((v) => v.number === activeChapterVolumeNum)?.title ||
+    `Volume ${activeChapterVolumeNum}`;
+  const activeChapterPerVolumeNumber = useMemo(() => {
+    if (!activeChapter) return activeChapterIndex + 1;
+    let count = 0;
+    for (let i = 0; i <= activeChapterIndex && i < chaptersWithLiveTitles.length; i++) {
+      const volNum = resolveChapterVolume(
+        chaptersWithLiveTitles[i],
+        volumes,
+        book.meta.chapterVolumes
+      );
+      if (volNum === activeChapterVolumeNum) count++;
+    }
+    return count || 1;
+  }, [
+    activeChapter,
+    activeChapterIndex,
+    chaptersWithLiveTitles,
+    volumes,
+    book.meta.chapterVolumes,
+    activeChapterVolumeNum,
+  ]);
 
   const activeChapterTitle = activeChapter
     ? chapterTitles[activeChapter.fileName] || activeChapter.title
     : `Chapter ${activeChapterIndex + 1}`;
 
-  const handleCreateChapter = async () => {
+  const handleCreateChapter = async (targetVolume?: number) => {
+    const volNum = targetVolume ?? activeDrawerVolume.number;
+    const volTitle =
+      volumes.find((v) => v.number === volNum)?.title || `Volume ${volNum}`;
     const title = await showPrompt({
-      title: 'New Chapter',
-      message: 'Give the chapter a descriptive title.',
+      title: volumes.length > 1 ? `New Chapter (${volTitle})` : 'New Chapter',
+      message:
+        volumes.length > 1
+          ? `Create a chapter inside "${volTitle}".`
+          : 'Give the chapter a descriptive title.',
       placeholder: 'Chapter title...',
       confirmText: 'Create',
     });
     if (!title || !title.trim()) return;
-    await VaultAPI.createChapter(book.path, title.trim());
+    const createdFileName = await VaultAPI.createChapter(book.path, title.trim(), volNum);
+    if (createdFileName) {
+      pendingSelectFileRef.current = createdFileName;
+    }
+    setDrawerVolume(volNum);
     onRefresh();
+  };
+
+  const handleCreateVolume = async () => {
+    const defaultNum = nextVolumeNumber(volumes);
+    const title = await showPrompt({
+      title: 'New Volume',
+      message: `Enter a name for the new volume (leave blank for "Volume ${defaultNum}").`,
+      placeholder: `Volume ${defaultNum}`,
+      confirmText: 'Create Volume',
+    });
+    if (title === null) return;
+    try {
+      const created = await VaultAPI.createVolume(
+        book.path,
+        title.trim() || `Volume ${defaultNum}`
+      );
+      if (created?.number) {
+        setDrawerVolume(created.number);
+      }
+      onRefresh();
+    } catch (e) {
+      showAlert('Create Volume Failed', `${e}`);
+    }
+  };
+
+  const handleRenameVolume = async (vol: BookVolume) => {
+    const nextTitle = await showPrompt({
+      title: 'Rename Volume',
+      message: `Enter a new name for "${vol.title}".`,
+      defaultValue: vol.title,
+      placeholder: 'Volume title...',
+      confirmText: 'Rename',
+    });
+    if (nextTitle === null || !nextTitle.trim() || nextTitle.trim() === vol.title) return;
+    try {
+      await VaultAPI.renameVolume(book.path, vol.number, nextTitle.trim());
+      onRefresh();
+    } catch (e) {
+      showAlert('Rename Volume Failed', `${e}`);
+    }
+  };
+
+  const handleDeleteVolume = async (vol: BookVolume) => {
+    const fallbackNum = fallbackVolumeAfterDelete(volumes, vol.number);
+    if (fallbackNum === null) return;
+    const fallbackVol = volumes.find((v) => v.number === fallbackNum);
+    const count = volumeCounts[vol.number] || 0;
+    const ok = await showConfirm({
+      title: 'Delete Volume',
+      message:
+        count > 0
+          ? `Delete "${vol.title}"?\n\nIts ${count} chapter${count === 1 ? '' : 's'} will be moved to "${fallbackVol?.title || `Volume ${fallbackNum}`}". No chapter files will be deleted.`
+          : `Delete empty volume "${vol.title}"?`,
+      confirmText: 'Delete Volume',
+      isDanger: true,
+    });
+    if (!ok) return;
+    try {
+      const actualFallback = await VaultAPI.deleteVolume(book.path, vol.number);
+      setDrawerVolume(actualFallback);
+      onRefresh();
+    } catch (e) {
+      showAlert('Delete Volume Failed', `${e}`);
+    }
+  };
+
+  const handleMoveChapterToVolume = async (fileName: string, targetVolume: number) => {
+    try {
+      await VaultAPI.moveChapterToVolume(book.path, fileName, targetVolume);
+      onRefresh();
+    } catch (e) {
+      showAlert('Move Chapter Failed', `${e}`);
+    }
   };
 
   const handleDeleteChapter = async (fileName: string) => {
@@ -466,7 +678,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             <span className="text-xs font-semibold">Bookshelf</span>
           </button>
           <div className="h-4 w-[1px] bg-slate-800" />
-          <h1 className="max-w-sm truncate text-sm font-bold text-white">{workspaceName} / {book.meta.title}</h1>
+          <div className="min-w-0">
+            <h1 className="max-w-sm truncate text-sm font-bold leading-tight text-white">
+              {workspaceName} / {book.meta.title}
+            </h1>
+            {activeChapter && (
+              <p className="max-w-md truncate text-[11px] leading-tight text-slate-400">
+                {volumes.length > 1
+                  ? `${activeChapterVolumeTitle} · ${activeChapterPerVolumeNumber}. ${activeChapterTitle}`
+                  : `${activeChapterIndex + 1}. ${activeChapterTitle}`}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* View toggles */}
@@ -560,9 +783,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Chapters</span>
               <div className="flex items-center gap-1">
                 <button
-                  onClick={handleCreateChapter}
+                  onClick={() => handleCreateChapter(activeDrawerVolume.number)}
                   className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-                  title="Add Chapter"
+                  title={`Add Chapter to ${activeDrawerVolume.title}`}
                 >
                   <Plus size={15} />
                 </button>
@@ -576,14 +799,27 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               </div>
             </div>
             <ChapterList
-              chapters={chaptersWithLiveTitles}
-              activeIndex={activeChapterIndex}
+              allChapters={chaptersWithLiveTitles}
+              volumeChapters={volumeChapters}
+              volumes={volumes}
+              activeVolume={activeDrawerVolume}
+              volumeCounts={volumeCounts}
+              activeGlobalIndex={activeChapterIndex}
+              onSelectVolume={setDrawerVolume}
+              onCreateVolume={handleCreateVolume}
+              onRenameVolume={handleRenameVolume}
+              onDeleteVolume={handleDeleteVolume}
+              onCreateChapterInVolume={(volNum) => handleCreateChapter(volNum)}
+              onMoveChapterToVolume={handleMoveChapterToVolume}
               onSelect={(idx) => {
                 setSubpageStack([]);
                 selectChapter(idx);
               }}
               onDelete={handleDeleteChapter}
               onReorder={handleReorderChapters}
+              searchQuery={chapterSearch}
+              onSearchChange={setChapterSearch}
+              otherVolumeMatch={otherVolumeMatch}
             />
           </div>
         ) : (
