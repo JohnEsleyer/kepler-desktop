@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Search, Trash2, Settings, HardDrive, CheckCircle, ArrowRightLeft, Terminal } from 'lucide-react';
+import { X, Search, Trash2, Settings, HardDrive, CheckCircle, ArrowRightLeft, Terminal, Download } from 'lucide-react';
 import { VaultAPI } from '../../services/vaultBridge';
 import { useDialog } from '../ui/CustomUI';
 
@@ -22,8 +22,21 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
 }) => {
   const { showConfirm, showAlert } = useDialog();
   const [isScanning, setIsScanning] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [orphans, setOrphans] = useState<any[]>([]);
   const [scannedOnce, setScannedOnce] = useState(false);
+
+  const handleDownloadDB = async () => {
+    setIsExporting(true);
+    try {
+      const target = await VaultAPI.exportVaultZip();
+      showAlert('Backup Created', `SQLite database backup saved to:\n${target}`);
+    } catch (e) {
+      showAlert('Backup Failed', `${e}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -122,6 +135,30 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                 <p className="font-mono text-[11px] text-slate-500 break-all">{workspacePath}</p>
               </div>
             </div>
+          </div>
+
+          {/* Database Backup (.db) Section */}
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300">
+                <Download size={16} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-200">Database Backup (.db)</p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                  Download a self-contained SQLite snapshot to your Downloads folder for safekeeping or cloud storage.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleDownloadDB}
+              disabled={isExporting}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/35 hover:text-white disabled:opacity-50"
+            >
+              <Download size={13} />
+              <span>{isExporting ? 'Saving...' : 'Download .db'}</span>
+            </button>
           </div>
 
           {/* Transfer State Section */}
