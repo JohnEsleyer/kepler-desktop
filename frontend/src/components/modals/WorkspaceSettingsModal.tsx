@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Search, Trash2, Settings, HardDrive, CheckCircle, ArrowRightLeft, Terminal, Download } from 'lucide-react';
+import { X, Search, Trash2, Settings, HardDrive, CheckCircle, ArrowRightLeft, Terminal, Download, Upload } from 'lucide-react';
 import { VaultAPI } from '../../services/vaultBridge';
 import { useDialog } from '../ui/CustomUI';
 
@@ -23,8 +23,24 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   const { showConfirm, showAlert } = useDialog();
   const [isScanning, setIsScanning] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isReplacing, setIsReplacing] = useState(false);
+  const [dbSizeBytes, setDbSizeBytes] = useState<number | null>(null);
   const [orphans, setOrphans] = useState<any[]>([]);
   const [scannedOnce, setScannedOnce] = useState(false);
+
+  const loadDBSize = async () => {
+    try {
+      const size = await VaultAPI.getDBSize();
+      setDbSizeBytes(size);
+    } catch {
+      setDbSizeBytes(null);
+    }
+  };
+
+  const formatMB = (bytes: number | null) => {
+    if (bytes === null) return '—';
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
 
   const handleDownloadDB = async () => {
     setIsExporting(true);
@@ -38,11 +54,39 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     }
   };
 
+  const handleReplaceDB = async () => {
+    const ok = await showConfirm({
+      title: 'Replace Active Database',
+      message:
+        'Select a Kepler .db backup file to replace your current database. A safety backup will be kept briefly during the swap, and the file will be validated before replacing your data.',
+      confirmText: 'Choose .db File',
+      isDanger: true,
+    });
+    if (!ok) return;
+
+    setIsReplacing(true);
+    try {
+      const result = await VaultAPI.chooseAndReplaceDB();
+      if (result) {
+        await loadDBSize();
+        onRefreshWorkspace();
+        showAlert('Database Replaced', 'Your SQLite database has been restored and reloaded successfully.');
+      }
+    } catch (e) {
+      showAlert('Restore Failed', `${e}`);
+    } finally {
+      setIsReplacing(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) {
       setOrphans([]);
       setScannedOnce(false);
       setIsScanning(false);
+      setDbSizeBytes(null);
+    } else {
+      loadDBSize();
     }
   }, [isOpen]);
 
@@ -138,27 +182,45 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           </div>
 
           {/* Database Backup (.db) Section */}
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300">
-                <Download size={16} />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-200">Database Backup (.db)</p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
-                  Download a self-contained SQLite snapshot to your Downloads folder for safekeeping or cloud storage.
-                </p>
+          <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300">
+                  <Download size={16} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-semibold text-slate-200">Database Backup & Restore (.db)</p>
+                    <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                      {formatMB(dbSizeBytes)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                    Download a self-contained SQLite snapshot to your Downloads folder, or restore from an existing .db file.
+                  </p>
+                </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleDownloadDB}
-              disabled={isExporting}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/35 hover:text-white disabled:opacity-50"
-            >
-              <Download size={13} />
-              <span>{isExporting ? 'Saving...' : 'Download .db'}</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleReplaceDB}
+                disabled={isReplacing}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-600/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-600/30 hover:text-white disabled:opacity-50"
+              >
+                <Upload size={13} />
+                <span>{isReplacing ? 'Replacing...' : 'Upload & Replace .db'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadDB}
+                disabled={isExporting}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/35 hover:text-white disabled:opacity-50"
+              >
+                <Download size={13} />
+                <span>{isExporting ? 'Saving...' : 'Download .db'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Transfer State Section */}

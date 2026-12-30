@@ -128,6 +128,12 @@ export const VaultAPI = {
   exportVaultZip: async (): Promise<string> => {
     return (await Call.ByName('changeme/services.VaultService.ExportVaultZip')) as string;
   },
+  getDBSize: async (): Promise<number> => {
+    return (await Call.ByName('changeme/services.VaultService.GetDBSize')) as number;
+  },
+  chooseAndReplaceDB: async (): Promise<VaultScanResult | null> => {
+    return (await Call.ByName('changeme/services.VaultService.ChooseAndReplaceDB')) as VaultScanResult | null;
+  },
   getActivityLogs: async (): Promise<string[]> => {
     return (await Call.ByName('changeme/services.VaultService.GetActivityLogs')) as string[];
   },

@@ -87,24 +87,76 @@ export const BookSettingsModal: React.FC<BookSettingsModalProps> = ({
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const compressImageToDataUri = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image file.'));
+      reader.onload = (event) => {
+        const dataUrl = event.target?.result as string;
+        if (!dataUrl) {
+          reject(new Error('Empty image data.'));
+          return;
+        }
+        // Keep vector SVGs and animated GIFs untouched
+        if (file.type === 'image/svg+xml' || file.type === 'image/gif') {
+          resolve(dataUrl);
+          return;
+        }
+        const img = new Image();
+        img.onerror = () => resolve(dataUrl);
+        img.onload = () => {
+          const maxDim = 900;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(dataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          let compressed = canvas.toDataURL('image/webp', 0.82);
+          if (!compressed.startsWith('data:image/webp')) {
+            compressed = canvas.toDataURL('image/jpeg', 0.82);
+          }
+          // Only keep compressed output if it is actually smaller than the original
+          resolve(compressed.length < dataUrl.length ? compressed : dataUrl);
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setImageError('Please choose an image file (JPEG, PNG, WebP, SVG).');
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      setImageError('Cover images must be smaller than 8 MB.');
+    if (file.size > 15 * 1024 * 1024) {
+      setImageError('Cover images must be smaller than 15 MB.');
       return;
     }
     setImageError(null);
     setSvgInput('');
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setCoverImage(event.target?.result as string);
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageToDataUri(file);
+      setCoverImage(compressed);
+    } catch {
+      setImageError('Failed to process image file.');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
