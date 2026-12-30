@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { X, Search, Trash2, Settings, HardDrive, CheckCircle, ArrowRightLeft, Terminal, Download, Upload } from 'lucide-react';
+import { X, Search, Trash2, Settings, HardDrive, CheckCircle, ArrowRightLeft, Terminal, Download, Upload, Save, Check } from 'lucide-react';
 import { VaultAPI } from '../../services/vaultBridge';
 import { useDialog } from '../ui/CustomUI';
 
 interface WorkspaceSettingsModalProps {
   isOpen: boolean;
   workspacePath: string;
+  rootName?: string;
   onClose: () => void;
   onRefreshWorkspace: () => void;
   onOpenTransfer?: () => void;
@@ -15,6 +16,7 @@ interface WorkspaceSettingsModalProps {
 export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   isOpen,
   workspacePath,
+  rootName = '',
   onClose,
   onRefreshWorkspace,
   onOpenTransfer,
@@ -24,6 +26,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   const [isScanning, setIsScanning] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isReplacing, setIsReplacing] = useState(false);
+  const [isSavingRootName, setIsSavingRootName] = useState(false);
+  const [rootNameInput, setRootNameInput] = useState(rootName);
+  const [rootNameSavedFlash, setRootNameSavedFlash] = useState(false);
   const [dbSizeBytes, setDbSizeBytes] = useState<number | null>(null);
   const [orphans, setOrphans] = useState<any[]>([]);
   const [scannedOnce, setScannedOnce] = useState(false);
@@ -79,16 +84,38 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     }
   };
 
+  const handleSaveRootName = async () => {
+    const trimmed = rootNameInput.trim();
+    if (!trimmed) {
+      showAlert('Invalid Root Name', 'Root name cannot be empty.');
+      return;
+    }
+    setIsSavingRootName(true);
+    try {
+      const saved = await VaultAPI.setRootName(trimmed);
+      setRootNameInput(saved);
+      setRootNameSavedFlash(true);
+      await Promise.resolve(onRefreshWorkspace());
+      window.setTimeout(() => setRootNameSavedFlash(false), 2000);
+    } catch (e) {
+      showAlert('Save Failed', `${e}`);
+    } finally {
+      setIsSavingRootName(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) {
       setOrphans([]);
       setScannedOnce(false);
       setIsScanning(false);
       setDbSizeBytes(null);
+      setRootNameSavedFlash(false);
     } else {
+      setRootNameInput(rootName || '');
       loadDBSize();
     }
-  }, [isOpen]);
+  }, [isOpen, rootName]);
 
   if (!isOpen) return null;
 
@@ -178,6 +205,43 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                 <p className="text-xs font-semibold text-slate-200">Active Workspace Root</p>
                 <p className="font-mono text-[11px] text-slate-500 break-all">{workspacePath}</p>
               </div>
+            </div>
+          </div>
+
+          {/* Root Name (LAN Sync) Section */}
+          <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+            <div>
+              <p className="text-xs font-semibold text-slate-200">Root Name (LAN Sync)</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                Must match your other device&apos;s root name exactly to transfer state over LAN.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={rootNameInput}
+                onChange={(e) => setRootNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && rootNameInput.trim() && rootNameInput.trim() !== rootName && !isSavingRootName) {
+                    void handleSaveRootName();
+                  }
+                }}
+                placeholder="e.g. Kepler-Main"
+                className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+              />
+              <button
+                type="button"
+                onClick={() => { void handleSaveRootName(); }}
+                disabled={isSavingRootName || !rootNameInput.trim() || rootNameInput.trim() === rootName}
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  rootNameSavedFlash
+                    ? 'border border-emerald-500/40 bg-emerald-600/20 text-emerald-300'
+                    : 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-500'
+                }`}
+              >
+                {rootNameSavedFlash ? <Check size={13} /> : <Save size={13} />}
+                <span>{isSavingRootName ? 'Saving...' : rootNameSavedFlash ? 'Saved' : 'Save'}</span>
+              </button>
             </div>
           </div>
 

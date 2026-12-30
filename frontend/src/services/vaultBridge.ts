@@ -8,6 +8,9 @@ export const VaultAPI = {
   getRootName: async (): Promise<string> => {
     return (await Call.ByName('changeme/services.VaultService.GetRootName')) as string;
   },
+  setRootName: async (name: string): Promise<string> => {
+    return (await Call.ByName('changeme/services.VaultService.SetRootName', name)) as string;
+  },
   chooseRootFolder: async (): Promise<string> => {
     return (await Call.ByName('changeme/services.VaultService.ChooseRootFolder')) as string;
   },

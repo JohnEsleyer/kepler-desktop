@@ -643,6 +643,7 @@ function AppContent() {
       <WorkspaceSettingsModal
         isOpen={isWorkspaceSettingsOpen}
         workspacePath={scanResult?.vaultPath || ''}
+        rootName={scanResult?.rootName || ''}
         onClose={() => setIsWorkspaceSettingsOpen(false)}
         onRefreshWorkspace={loadVault}
         onOpenTransfer={() => {

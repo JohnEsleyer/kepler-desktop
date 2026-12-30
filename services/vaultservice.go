@@ -255,6 +255,24 @@ func (s *VaultService) GetRootName() string {
 	return s.rootName
 }
 
+// SetRootName updates the workspace root name used for LAN sync matching.
+func (s *VaultService) SetRootName(name string) (string, error) {
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		return "", fmt.Errorf("root name cannot be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return "", fmt.Errorf("database is not initialized")
+	}
+	if err := setSetting(s.db, "root_name", clean); err != nil {
+		return "", err
+	}
+	s.rootName = clean
+	return clean, nil
+}
+
 // SnapshotDB produces a self-contained single-file SQLite snapshot via VACUUM INTO.
 func (s *VaultService) SnapshotDB(destPath string) error {
 	s.mu.RLock()
