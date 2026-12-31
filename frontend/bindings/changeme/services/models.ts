@@ -69,6 +69,22 @@ export interface OrphanSubpageResult {
     "subpage": Subpage;
 }
 
+export interface PageTag {
+    "id": string;
+    "bookId": string;
+    "itemId": string;
+
+    /**
+     * "chapter" | "subpage"
+     */
+    "itemKind": string;
+    "emoji": string;
+    "color": string;
+    "keywords": string[] | null;
+    "sentences": string[] | null;
+    "updatedAt": number;
+}
+
 export interface Question {
     "id": string;
     "title": string;
@@ -85,6 +101,31 @@ export interface RootBookEntry {
     "workspacePath": string;
     "bookPath": string;
     "chapterCount": number;
+}
+
+export interface RootSearchEntry {
+    "id": string;
+    "shortId": string;
+
+    /**
+     * "chapter" | "subpage"
+     */
+    "itemKind": string;
+    "title": string;
+    "fileName": string;
+
+    /**
+     * 0-based global index for chapters, -1 for subpages
+     */
+    "chapterIndex": number;
+    "workspaceName": string;
+    "workspacePath": string;
+    "bookId": string;
+    "bookPath": string;
+    "bookTitle": string;
+    "volumeNumber": number;
+    "volumeTitle": string;
+    "tags": PageTag[] | null;
 }
 
 export interface Subpage {

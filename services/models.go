@@ -183,6 +183,35 @@ type RootBookEntry struct {
 	ChapterCount  int      `json:"chapterCount"`
 }
 
+type PageTag struct {
+	ID        string   `json:"id"`
+	BookID    string   `json:"bookId"`
+	ItemID    string   `json:"itemId"`
+	ItemKind  string   `json:"itemKind"` // "chapter" | "subpage"
+	Emoji     string   `json:"emoji"`
+	Color     string   `json:"color"`
+	Keywords  []string `json:"keywords"`
+	Sentences []string `json:"sentences"`
+	UpdatedAt int64    `json:"updatedAt"`
+}
+
+type RootSearchEntry struct {
+	ID            string    `json:"id"`
+	ShortID       string    `json:"shortId"`
+	ItemKind      string    `json:"itemKind"` // "chapter" | "subpage"
+	Title         string    `json:"title"`
+	FileName      string    `json:"fileName"`
+	ChapterIndex  int       `json:"chapterIndex"` // 0-based global index for chapters, -1 for subpages
+	WorkspaceName string    `json:"workspaceName"`
+	WorkspacePath string    `json:"workspacePath"`
+	BookID        string    `json:"bookId"`
+	BookPath      string    `json:"bookPath"`
+	BookTitle     string    `json:"bookTitle"`
+	VolumeNumber  int       `json:"volumeNumber"`
+	VolumeTitle   string    `json:"volumeTitle"`
+	Tags          []PageTag `json:"tags"`
+}
+
 type VaultScanResult struct {
 	VaultPath       string           `json:"vaultPath"`
 	RootPath        string           `json:"rootPath"`

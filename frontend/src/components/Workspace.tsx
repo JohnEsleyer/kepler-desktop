@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Book, BookVolume, Chapter, ChapterViewMode } from '../types/vault';
+import { Book, BookVolume, Chapter, ChapterViewMode, PageTag } from '../types/vault';
 import { LexicalMarkdownEditor } from '../editor/LexicalEditor';
 import { VaultAPI } from '../services/vaultBridge';
 import { ChapterList, VolumeChapterItem } from './ChapterList';
+import { TagsScreen } from './TagsScreen';
 import {
+  extractStableChapterId,
   fallbackVolumeAfterDelete,
   nextVolumeNumber,
   normalizeVolumes,
@@ -12,15 +14,46 @@ import {
 import { QuestionsPane } from './QuestionsPane';
 import { VisualViewer } from './VisualViewer';
 import { useDialog } from './ui/CustomUI';
-import { ArrowLeft, HelpCircle, Eye, Plus, BookOpen, PanelLeftClose, PanelLeftOpen, Pin, Check, Columns2, Maximize2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  HelpCircle,
+  Eye,
+  Plus,
+  BookOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  Check,
+  Columns2,
+  Maximize2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Folder,
+  FileText,
+  Home,
+  Layers,
+  Tag,
+} from 'lucide-react';
+
+export interface WorkspaceNavigateRequest {
+  id: number;
+  bookPath: string;
+  chapterIndex?: number;
+  subpageId?: string | null;
+}
 
 interface WorkspaceProps {
   book: Book;
+  rootName?: string;
   workspaceName: string;
   onBack: () => void;
   onRefresh: () => void;
   initialChapterIndex?: number;
   onChapterChange?: (index: number) => void;
+  navigateRequest?: WorkspaceNavigateRequest | null;
+  onNavigateRequestHandled?: () => void;
 }
 
 // Derives the chapter title from the first non-empty line of the note,
@@ -45,11 +78,14 @@ function extractFirstLineTitle(markdown: string, fallbackName: string, idx: numb
 
 export const Workspace: React.FC<WorkspaceProps> = ({
   book,
+  rootName = 'Root',
   workspaceName,
   onBack,
   onRefresh,
   initialChapterIndex = 0,
   onChapterChange,
+  navigateRequest,
+  onNavigateRequestHandled,
 }) => {
   const { showPrompt, showConfirm, showAlert } = useDialog();
   const [activeChapterIndex, setActiveChapterIndex] = useState<number>(initialChapterIndex);
@@ -92,6 +128,12 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   });
   const [chapterSearch, setChapterSearch] = useState<string>('');
   const pendingSelectFileRef = useRef<string | null>(null);
+
+  // Expandable root-relative location breadcrumb & Tags screen state.
+  const [isPathExpanded, setIsPathExpanded] = useState<boolean>(false);
+  const [pathCopiedFlash, setPathCopiedFlash] = useState<boolean>(false);
+  const [isTagsScreenOpen, setIsTagsScreenOpen] = useState<boolean>(false);
+  const [activeItemTags, setActiveItemTags] = useState<PageTag[]>([]);
 
   // Handle dragging left and right to expand or minimize the side panel
   useEffect(() => {
@@ -268,6 +310,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   }, [activeChapterIndex, book.visuals]);
 
   const selectChapter = (index: number) => {
+    setIsTagsScreenOpen(false);
     setActiveChapterIndex(index);
     onChapterChange?.(index);
     const nextChapter = book.chapters[index];
@@ -276,6 +319,37 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     const hasVisual = book.visuals.some((v) => v.assignedChapter === index + 1);
     setRightDrawerMode(nextView === 'companion_full' || hasVisual ? 'visual' : 'none');
   };
+
+  // Handle direct jump requests from Quick Switch (even when this book tab is already active).
+  useEffect(() => {
+    if (!navigateRequest || navigateRequest.bookPath !== book.path) return;
+    if (typeof navigateRequest.chapterIndex === 'number' && navigateRequest.chapterIndex >= 0) {
+      const safeIdx = Math.min(navigateRequest.chapterIndex, Math.max(0, book.chapters.length - 1));
+      setActiveChapterIndex(safeIdx);
+      onChapterChange?.(safeIdx);
+      const nextCh = book.chapters[safeIdx];
+      if (nextCh) {
+        const nextView = getDefaultViewForChapter(nextCh);
+        setViewMode(nextView);
+        const hasVisual = book.visuals.some((v) => v.assignedChapter === safeIdx + 1);
+        setRightDrawerMode(nextView === 'companion_full' || hasVisual ? 'visual' : 'none');
+        setDrawerVolume(resolveChapterVolume(nextCh, volumes, book.meta.chapterVolumes));
+      }
+      setSubpageStack([]);
+      setIsTagsScreenOpen(false);
+    }
+    if (navigateRequest.subpageId) {
+      const spId = navigateRequest.subpageId;
+      setIsTagsScreenOpen(false);
+      VaultAPI.getSubpage(book.path, spId)
+        .then((sp) => {
+          setSubpageStack([{ id: sp.id, title: sp.title, content: sp.content }]);
+        })
+        .catch((err) => console.error('Failed to load subpage from Quick Switch:', err));
+    }
+    onNavigateRequestHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigateRequest?.id]);
 
   const persistDefaultView = async (fileName: string, mode: ChapterViewMode): Promise<string | null> => {
     try {
@@ -477,6 +551,91 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     ? chapterTitles[activeChapter.fileName] || activeChapter.title
     : `Chapter ${activeChapterIndex + 1}`;
 
+  const activeItemId = activeSubpage ? activeSubpage.id : (activeChapter?.id || '');
+  const activeItemShortId = activeSubpage
+    ? activeSubpage.id
+    : activeChapter
+      ? extractStableChapterId(activeChapter.fileName) || activeChapter.id
+      : '';
+
+  const fullBreadcrumbParts = useMemo(() => {
+    type BreadcrumbPart = {
+      label: string;
+      kind: 'root' | 'workspace' | 'book' | 'volume' | 'chapter' | 'subpage';
+    };
+    const parts: BreadcrumbPart[] = [
+      { label: rootName || 'Root', kind: 'root' as const },
+      { label: workspaceName, kind: 'workspace' as const },
+      { label: book.meta.title, kind: 'book' as const },
+    ];
+    if (volumes.length > 1 && activeChapter) {
+      parts.push({ label: activeChapterVolumeTitle, kind: 'volume' as const });
+    }
+    if (activeChapter) {
+      parts.push({
+        label: volumes.length > 1
+          ? `${activeChapterPerVolumeNumber}. ${activeChapterTitle}`
+          : `${activeChapterIndex + 1}. ${activeChapterTitle}`,
+        kind: 'chapter' as const,
+      });
+    }
+    for (const sp of subpageStack) {
+      parts.push({ label: sp.title, kind: 'subpage' as const });
+    }
+    return parts;
+  }, [
+    rootName,
+    workspaceName,
+    book.meta.title,
+    volumes.length,
+    activeChapter,
+    activeChapterVolumeTitle,
+    activeChapterPerVolumeNumber,
+    activeChapterIndex,
+    activeChapterTitle,
+    subpageStack,
+  ]);
+
+  const fullBreadcrumbText = useMemo(
+    () => fullBreadcrumbParts.map((p) => p.label).join(' / '),
+    [fullBreadcrumbParts]
+  );
+
+  // Load tags for whichever chapter or subpage is currently active.
+  useEffect(() => {
+    if (!activeItemId) {
+      setActiveItemTags([]);
+      return;
+    }
+    let cancelled = false;
+    VaultAPI.getItemTags(book.path, activeItemId)
+      .then((items) => {
+        if (!cancelled) setActiveItemTags(items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveItemTags([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [book.path, activeItemId]);
+
+  const handleSaveItemTag = async (tag: PageTag) => {
+    const saved = await VaultAPI.saveItemTag(tag);
+    setActiveItemTags((prev) => {
+      const idx = prev.findIndex((t) => t.id === saved.id);
+      if (idx === -1) return [...prev, saved];
+      const next = [...prev];
+      next[idx] = saved;
+      return next;
+    });
+  };
+
+  const handleDeleteItemTag = async (tagId: string) => {
+    await VaultAPI.deleteItemTag(tagId);
+    setActiveItemTags((prev) => prev.filter((t) => t.id !== tagId));
+  };
+
   const handleCreateChapter = async (targetVolume?: number) => {
     const volNum = targetVolume ?? activeDrawerVolume.number;
     const volTitle =
@@ -668,28 +827,63 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#030712] text-slate-100">
       {/* Top Header Bar */}
-      <header className="flex h-12 items-center justify-between border-b border-slate-800 bg-[#070b14] px-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-[#070b14] px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             onClick={onBack}
-            className="flex items-center gap-1.5 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
           >
             <ArrowLeft size={16} />
             <span className="text-xs font-semibold">Bookshelf</span>
           </button>
-          <div className="h-4 w-[1px] bg-slate-800" />
-          <div className="min-w-0">
-            <h1 className="max-w-sm truncate text-sm font-bold leading-tight text-white">
-              {workspaceName} / {book.meta.title}
-            </h1>
-            {activeChapter && (
-              <p className="max-w-md truncate text-[11px] leading-tight text-slate-400">
-                {volumes.length > 1
-                  ? `${activeChapterVolumeTitle} · ${activeChapterPerVolumeNumber}. ${activeChapterTitle}`
-                  : `${activeChapterIndex + 1}. ${activeChapterTitle}`}
-              </p>
+          <div className="h-4 w-[1px] shrink-0 bg-slate-800" />
+          <button
+            type="button"
+            onClick={() => setIsPathExpanded((v) => !v)}
+            title={isPathExpanded ? 'Collapse location path' : 'Expand full note location relative to root'}
+            className={`group flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1 text-left transition ${
+              isPathExpanded
+                ? 'border-indigo-500/45 bg-indigo-950/30 text-indigo-100'
+                : 'border-slate-800/80 bg-[#050811] text-slate-300 hover:border-slate-700 hover:bg-slate-900/70'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1 font-mono text-[10px] leading-tight text-slate-400">
+                <span className="shrink-0 text-indigo-400">{rootName || 'Root'}</span>
+                <span className="text-slate-600">/</span>
+                <span className="truncate">{workspaceName}</span>
+                <span className="text-slate-600">/</span>
+                <span className="truncate text-slate-300">{book.meta.title}</span>
+                {volumes.length > 1 && activeChapter && (
+                  <>
+                    <span className="text-slate-600">/</span>
+                    <span className="shrink-0 text-slate-400">{activeChapterVolumeTitle}</span>
+                  </>
+                )}
+              </div>
+              <div className="flex min-w-0 items-center gap-1.5 text-xs font-bold leading-tight text-white">
+                <span className="truncate">
+                  {activeSubpage
+                    ? `${activeChapterTitle} / ${activeSubpage.title}`
+                    : activeChapter
+                      ? volumes.length > 1
+                        ? `${activeChapterPerVolumeNumber}. ${activeChapterTitle}`
+                        : `${activeChapterIndex + 1}. ${activeChapterTitle}`
+                      : book.meta.title}
+                </span>
+                {activeItemShortId && (
+                  <span className="hidden shrink-0 rounded bg-slate-800/80 px-1 py-0 font-mono text-[9px] font-medium text-slate-400 xl:inline">
+                    @{activeItemShortId}
+                  </span>
+                )}
+              </div>
+            </div>
+            {isPathExpanded ? (
+              <ChevronUp size={13} className="shrink-0 text-indigo-300" />
+            ) : (
+              <ChevronDown size={13} className="shrink-0 text-slate-500 group-hover:text-slate-300" />
             )}
-          </div>
+          </button>
         </div>
 
         {/* View toggles */}
@@ -773,6 +967,64 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Expandable Exact Location Bar */}
+      {isPathExpanded && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-indigo-500/20 bg-[#050811] px-4 py-2 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {fullBreadcrumbParts.map((part, idx) => {
+              const isLast = idx === fullBreadcrumbParts.length - 1;
+              return (
+                <React.Fragment key={`${part.kind}-${idx}`}>
+                  {idx > 0 && <ChevronRight size={12} className="shrink-0 text-slate-600" />}
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
+                      isLast
+                        ? 'border-indigo-500/40 bg-indigo-600/20 font-semibold text-indigo-100'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                    }`}
+                  >
+                    {part.kind === 'root' && <Home size={11} className="text-indigo-400" />}
+                    {part.kind === 'workspace' && <Folder size={11} className="text-sky-400" />}
+                    {part.kind === 'book' && <BookOpen size={11} className="text-violet-400" />}
+                    {part.kind === 'volume' && <Layers size={11} className="text-emerald-400" />}
+                    {(part.kind === 'chapter' || part.kind === 'subpage') && (
+                      <FileText size={11} className={part.kind === 'subpage' ? 'text-cyan-400' : 'text-amber-400'} />
+                    )}
+                    <span className="max-w-[260px] truncate">{part.label}</span>
+                  </span>
+                </React.Fragment>
+              );
+            })}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {activeItemShortId && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(`@${activeItemShortId}`);
+                }}
+                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[10px] text-slate-300 transition hover:border-indigo-500/40 hover:text-indigo-200"
+                title="Copy Quick Switch ID"
+              >
+                @{activeItemShortId}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(fullBreadcrumbText);
+                setPathCopiedFlash(true);
+                window.setTimeout(() => setPathCopiedFlash(false), 1600);
+              }}
+              className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 transition hover:border-indigo-500/40 hover:text-white"
+            >
+              {pathCopiedFlash ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+              <span>{pathCopiedFlash ? 'Copied' : 'Copy path'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Multi-Pane Content Area */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -889,22 +1141,54 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 </div>
               </div>
 
-              <LexicalMarkdownEditor
-                key={`subpage-${activeSubpage.id}`}
-                chapterTitle={activeSubpage.title}
-                fileName={activeSubpage.id}
-                initialContent={activeSubpage.content}
-                onSave={handleSaveNotes}
-              />
+              {isTagsScreenOpen ? (
+                <TagsScreen
+                  bookId={book.path}
+                  itemId={activeSubpage.id}
+                  shortId={activeItemShortId}
+                  itemKind="subpage"
+                  itemTitle={activeSubpage.title}
+                  breadcrumbPath={fullBreadcrumbText}
+                  tags={activeItemTags}
+                  onSaveTag={handleSaveItemTag}
+                  onDeleteTag={handleDeleteItemTag}
+                  onBack={() => setIsTagsScreenOpen(false)}
+                />
+              ) : (
+                <LexicalMarkdownEditor
+                  key={`subpage-${activeSubpage.id}`}
+                  chapterTitle={activeSubpage.title}
+                  fileName={activeSubpage.id}
+                  nodeId={activeItemShortId}
+                  initialContent={activeSubpage.content}
+                  onSave={handleSaveNotes}
+                />
+              )}
             </div>
           ) : activeChapter ? (
-            <LexicalMarkdownEditor
-              key={activeChapter.fileName}
-              chapterTitle={activeChapterTitle}
-              fileName={activeChapter.fileName}
-              initialContent={activeChapter.content}
-              onSave={handleSaveNotes}
-            />
+            isTagsScreenOpen ? (
+              <TagsScreen
+                bookId={book.path}
+                itemId={activeChapter.id}
+                shortId={activeItemShortId}
+                itemKind="chapter"
+                itemTitle={activeChapterTitle}
+                breadcrumbPath={fullBreadcrumbText}
+                tags={activeItemTags}
+                onSaveTag={handleSaveItemTag}
+                onDeleteTag={handleDeleteItemTag}
+                onBack={() => setIsTagsScreenOpen(false)}
+              />
+            ) : (
+              <LexicalMarkdownEditor
+                key={activeChapter.fileName}
+                chapterTitle={activeChapterTitle}
+                fileName={activeChapter.fileName}
+                nodeId={activeItemShortId}
+                initialContent={activeChapter.content}
+                onSave={handleSaveNotes}
+              />
+            )
           ) : (
             <div className="flex flex-1 items-center justify-center text-sm text-slate-500">
               No chapter selected or book is empty.
@@ -994,6 +1278,41 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           </div>
         )}
       </div>
+
+      {/* Workspace Bottom Navigation Bar (Chapters | Tags) */}
+      <nav className="flex h-11 shrink-0 items-center justify-center gap-2 border-t border-slate-800/80 bg-[#070b14] px-4">
+        <button
+          type="button"
+          onClick={() => setIsChaptersOpen((v) => !v)}
+          className={`flex items-center gap-2 rounded-xl border px-4 py-1.5 text-xs font-semibold transition ${
+            isChaptersOpen
+              ? 'border-indigo-500/40 bg-indigo-600/20 text-indigo-200'
+              : 'border-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+          }`}
+        >
+          <BookOpen size={14} />
+          <span>Chapters</span>
+        </button>
+        <button
+          type="button"
+          disabled={!activeItemId}
+          onClick={() => setIsTagsScreenOpen((v) => !v)}
+          className={`flex items-center gap-2 rounded-xl border px-4 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            isTagsScreenOpen
+              ? 'border-indigo-500/45 bg-indigo-600/25 text-indigo-100 shadow-sm'
+              : 'border-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+          }`}
+          title="Manage Quick Switch tags, emoji icon, and color theme for this chapter or subpage"
+        >
+          <Tag size={14} />
+          <span>Tags</span>
+          {activeItemTags.length > 0 && (
+            <span className="rounded-full bg-indigo-500/30 px-1.5 py-0 font-mono text-[10px] text-indigo-200">
+              {activeItemTags.length}
+            </span>
+          )}
+        </button>
+      </nav>
 
       {/* Full-screen mouse capture guard to prevent iframe from trapping drag events */}
       {isDraggingDrawer && (

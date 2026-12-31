@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { VaultAPI, LocalSyncAPI, IncomingTransferState } from './services/vaultBridge';
-import { Book, RootBookEntry, VaultScanResult, TabItem } from './types/vault';
+import { Book, RootBookEntry, RootSearchEntry, VaultScanResult, TabItem } from './types/vault';
 import { Bookshelf } from './components/Bookshelf';
-import { Workspace } from './components/Workspace';
+import { Workspace, WorkspaceNavigateRequest } from './components/Workspace';
 import { WorkspaceSidebar } from './components/navigation/WorkspaceSidebar';
 import { UniversalTabBar } from './components/navigation/UniversalTabBar';
 import { BookSettingsModal } from './components/modals/BookSettingsModal';
@@ -87,6 +87,7 @@ function AppContent() {
   const [isTransferOpen, setIsTransferOpen] = useState<boolean>(false);
   const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
   const [incomingTransfer, setIncomingTransfer] = useState<IncomingTransferState | null>(null);
+  const [workspaceNavRequest, setWorkspaceNavRequest] = useState<WorkspaceNavigateRequest | null>(null);
 
   // Global Ctrl+Shift+P / Cmd+Shift+P shortcut for root workspace/notebook search palette.
   useEffect(() => {
@@ -395,6 +396,88 @@ function AppContent() {
     }
   };
 
+  const handleOpenEntryFromPalette = async (entry: RootSearchEntry) => {
+    setIsActivityLogsOpen(false);
+    try {
+      let targetBooks = scanResult?.books || [];
+      if (!scanResult || scanResult.vaultPath !== entry.workspacePath) {
+        setLoading(true);
+        const res = await VaultAPI.switchWorkspace(entry.workspacePath);
+        setScanResult(res);
+        mergeBooksIntoCache(res.books);
+        targetBooks = res.books;
+      }
+      const matched =
+        targetBooks.find((b) => b.path === entry.bookPath) ||
+        targetBooks.find((b) => b.meta.id === entry.bookId) ||
+        bookCache[entry.bookPath];
+      if (!matched) {
+        showAlert('Item Not Found', `Could not open "${entry.title}" inside "${entry.bookTitle}".`);
+        return;
+      }
+
+      const resolvedChIdx =
+        entry.itemKind === 'chapter'
+          ? (() => {
+              const byId = matched.chapters.findIndex((c) => c.id === entry.id);
+              if (byId !== -1) return byId;
+              const byFile = matched.chapters.findIndex((c) => c.fileName === entry.fileName);
+              if (byFile !== -1) return byFile;
+              return Math.max(0, Math.min(entry.chapterIndex, Math.max(0, matched.chapters.length - 1)));
+            })()
+          : Math.max(0, (matched.chapters?.length || 1) - 1);
+
+      const openedAt = Date.now();
+      const updatedBook: Book = { ...matched, meta: { ...matched.meta, lastOpenedAt: openedAt } };
+      matched.meta.lastOpenedAt = openedAt;
+      setBookCache((prev) => ({ ...prev, [matched.path]: updatedBook }));
+      VaultAPI.touchBookOpened(matched.path).catch(() => {});
+
+      const existing = tabs.find(
+        (t) => t.bookId === matched.meta.id && t.bookPath === matched.path
+      );
+      if (existing) {
+        setTabs((prev) => {
+          const cur = prev.find((t) => t.id === existing.id) || existing;
+          return [
+            {
+              ...cur,
+              title: matched.meta.title,
+              activeChapterIndex:
+                entry.itemKind === 'chapter' ? resolvedChIdx : cur.activeChapterIndex,
+              lastOpenedAt: openedAt,
+            },
+            ...prev.filter((t) => t.id !== existing.id),
+          ];
+        });
+        setActiveTabId(existing.id);
+      } else {
+        const newTab: TabItem = {
+          id: `tab-${matched.meta.id}-${openedAt}`,
+          workspacePath: entry.workspacePath,
+          bookId: matched.meta.id,
+          bookPath: matched.path,
+          title: matched.meta.title,
+          activeChapterIndex: resolvedChIdx,
+          lastOpenedAt: openedAt,
+        };
+        setTabs((prev) => [newTab, ...prev]);
+        setActiveTabId(newTab.id);
+      }
+
+      setWorkspaceNavRequest({
+        id: openedAt,
+        bookPath: matched.path,
+        chapterIndex: entry.itemKind === 'chapter' ? resolvedChIdx : undefined,
+        subpageId: entry.itemKind === 'subpage' ? entry.id : null,
+      });
+    } catch (e) {
+      showAlert('Error', `Could not open item: ${e}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSelectTab = async (tabId: string) => {
     setIsActivityLogsOpen(false);
     const tab = tabs.find((t) => t.id === tabId);
@@ -552,6 +635,7 @@ function AppContent() {
               <Workspace
                 key={activeBook.meta.id}
                 book={activeBook}
+                rootName={scanResult?.rootName || 'Root'}
                 workspaceName={
                   scanResult?.workspaces.find((workspace) => workspace.path === activeTab?.workspacePath)?.name ||
                   activeTab?.workspacePath.split(/[\\/]/).filter(Boolean).pop() || 'Workspace'
@@ -563,6 +647,8 @@ function AppContent() {
                     prev.map((t) => (t.id === activeTab.id ? { ...t, activeChapterIndex: index } : t))
                   );
                 }}
+                navigateRequest={workspaceNavRequest}
+                onNavigateRequestHandled={() => setWorkspaceNavRequest(null)}
                 onBack={() => setActiveTabId(null)}
                 onRefresh={loadVault}
               />
@@ -676,6 +762,7 @@ function AppContent() {
         onClose={() => setIsPaletteOpen(false)}
         onSelectWorkspace={handleSwitchWorkspace}
         onSelectNotebook={handleOpenBookFromPalette}
+        onSelectEntry={handleOpenEntryFromPalette}
       />
     </div>
   );

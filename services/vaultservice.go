@@ -1536,17 +1536,20 @@ func (s *VaultService) CreateChapterInVolume(bookPath, title string, volume int)
 
 func (s *VaultService) DeleteChapter(bookPath, fileName string) error {
 	s.mu.Lock()
-	var chapterTitle string
+	var chapterID, chapterTitle string
 	_ = s.db.QueryRow(
-		"SELECT title FROM chapters WHERE book_id = ? AND file_name = ?",
+		"SELECT id, title FROM chapters WHERE book_id = ? AND file_name = ?",
 		bookPath, fileName,
-	).Scan(&chapterTitle)
+	).Scan(&chapterID, &chapterTitle)
 	if chapterTitle == "" {
 		chapterTitle = extractTitle("", fileName, 0)
 	}
 	prefix := s.bookLogPrefixLocked(bookPath)
 	_, err := s.db.Exec("DELETE FROM chapters WHERE book_id = ? AND file_name = ?", bookPath, fileName)
 	if err == nil {
+		if chapterID != "" {
+			_, _ = s.db.Exec("DELETE FROM page_tags WHERE book_id = ? AND item_id = ?", bookPath, chapterID)
+		}
 		_, _ = s.db.Exec("UPDATE books SET updated_at = ? WHERE id = ?", nowMillis(), bookPath)
 	}
 	s.mu.Unlock()
@@ -1659,6 +1662,7 @@ func (s *VaultService) DeleteSubpage(bookPath, subpageID string) error {
 	prefix := s.bookLogPrefixLocked(bookPath)
 	_, err := s.db.Exec("DELETE FROM subpages WHERE book_id = ? AND id = ?", bookPath, subpageID)
 	if err == nil {
+		_, _ = s.db.Exec("DELETE FROM page_tags WHERE book_id = ? AND item_id = ?", bookPath, subpageID)
 		_, _ = s.db.Exec("UPDATE books SET updated_at = ? WHERE id = ?", nowMillis(), bookPath)
 	}
 	s.mu.Unlock()
@@ -1748,6 +1752,343 @@ func (s *VaultService) ScanOrphanSubpages(bookPath string) ([]Subpage, error) {
 		}
 	}
 	return orphans, nil
+}
+
+// ---------------------------------------------------------------- page tags
+
+func normalizeTagKeywords(raw []string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		for _, part := range strings.FieldsFunc(item, func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+		}) {
+			clean := strings.TrimSpace(strings.TrimPrefix(part, "#"))
+			if clean == "" {
+				continue
+			}
+			key := strings.ToLower(clean)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func normalizeTagSentences(raw []string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		clean := strings.TrimSpace(item)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
+func (s *VaultService) GetItemTags(bookPath, itemID string) ([]PageTag, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.db == nil || strings.TrimSpace(bookPath) == "" || strings.TrimSpace(itemID) == "" {
+		return []PageTag{}, nil
+	}
+
+	rows, err := s.db.Query(
+		`SELECT id, book_id, item_id, item_kind, emoji, color, keywords_json, sentences_json, updated_at
+		 FROM page_tags
+		 WHERE book_id = ? AND item_id = ?
+		 ORDER BY updated_at ASC, id ASC`,
+		bookPath, itemID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]PageTag, 0)
+	for rows.Next() {
+		var t PageTag
+		var kwJSON, sentJSON string
+		if err := rows.Scan(&t.ID, &t.BookID, &t.ItemID, &t.ItemKind, &t.Emoji, &t.Color, &kwJSON, &sentJSON, &t.UpdatedAt); err != nil {
+			continue
+		}
+		t.Keywords = []string{}
+		t.Sentences = []string{}
+		_ = json.Unmarshal([]byte(kwJSON), &t.Keywords)
+		_ = json.Unmarshal([]byte(sentJSON), &t.Sentences)
+		if t.Keywords == nil {
+			t.Keywords = []string{}
+		}
+		if t.Sentences == nil {
+			t.Sentences = []string{}
+		}
+		if strings.TrimSpace(t.Color) == "" {
+			t.Color = "indigo"
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func (s *VaultService) SaveItemTag(tag PageTag) (PageTag, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return PageTag{}, fmt.Errorf("database is not initialized")
+	}
+	bookID := strings.TrimSpace(tag.BookID)
+	itemID := strings.TrimSpace(tag.ItemID)
+	if bookID == "" || itemID == "" {
+		return PageTag{}, fmt.Errorf("bookId and itemId are required")
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(tag.ItemKind))
+	if kind != "subpage" {
+		kind = "chapter"
+	}
+	id := strings.TrimSpace(tag.ID)
+	if id == "" {
+		id = "tag-" + randomHex(4)
+	}
+	color := strings.TrimSpace(tag.Color)
+	if color == "" {
+		color = "indigo"
+	}
+	emoji := strings.TrimSpace(tag.Emoji)
+	keywords := normalizeTagKeywords(tag.Keywords)
+	sentences := normalizeTagSentences(tag.Sentences)
+	kwJSON, _ := json.Marshal(keywords)
+	sentJSON, _ := json.Marshal(sentences)
+	ts := nowMillis()
+
+	if _, err := s.db.Exec(
+		`INSERT INTO page_tags(id, book_id, item_id, item_kind, emoji, color, keywords_json, sentences_json, updated_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET
+		   emoji = excluded.emoji,
+		   color = excluded.color,
+		   keywords_json = excluded.keywords_json,
+		   sentences_json = excluded.sentences_json,
+		   updated_at = excluded.updated_at`,
+		id, bookID, itemID, kind, emoji, color, string(kwJSON), string(sentJSON), ts,
+	); err != nil {
+		return PageTag{}, err
+	}
+	_, _ = s.db.Exec("UPDATE books SET updated_at = ? WHERE id = ?", ts, bookID)
+
+	return PageTag{
+		ID:        id,
+		BookID:    bookID,
+		ItemID:    itemID,
+		ItemKind:  kind,
+		Emoji:     emoji,
+		Color:     color,
+		Keywords:  keywords,
+		Sentences: sentences,
+		UpdatedAt: ts,
+	}, nil
+}
+
+func (s *VaultService) DeleteItemTag(tagID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return fmt.Errorf("database is not initialized")
+	}
+	cleanID := strings.TrimSpace(tagID)
+	if cleanID == "" {
+		return nil
+	}
+	var bookID string
+	_ = s.db.QueryRow("SELECT book_id FROM page_tags WHERE id = ?", cleanID).Scan(&bookID)
+	if _, err := s.db.Exec("DELETE FROM page_tags WHERE id = ?", cleanID); err != nil {
+		return err
+	}
+	if bookID != "" {
+		_, _ = s.db.Exec("UPDATE books SET updated_at = ? WHERE id = ?", nowMillis(), bookID)
+	}
+	return nil
+}
+
+// ListRootSearchEntries returns all chapters and subpages across every workspace
+// under the root, enriched with their volume metadata and custom PageTags for
+// Quick Switch querying (@id, #keyword, "sentence").
+func (s *VaultService) ListRootSearchEntries() ([]RootSearchEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.db == nil {
+		return []RootSearchEntry{}, nil
+	}
+
+	// Load volumes by book_id -> number -> title.
+	volTitles := make(map[string]map[int]string)
+	if vRows, err := s.db.Query("SELECT book_id, number, title FROM volumes ORDER BY number ASC"); err == nil {
+		for vRows.Next() {
+			var bID, title string
+			var num int
+			if vRows.Scan(&bID, &num, &title) == nil {
+				if volTitles[bID] == nil {
+					volTitles[bID] = make(map[int]string)
+				}
+				volTitles[bID][num] = title
+			}
+		}
+		_ = vRows.Close()
+	}
+
+	// Load tags by (book_id + "\x00" + item_id).
+	tagsByKey := make(map[string][]PageTag)
+	if tRows, err := s.db.Query(
+		`SELECT id, book_id, item_id, item_kind, emoji, color, keywords_json, sentences_json, updated_at
+		 FROM page_tags
+		 ORDER BY updated_at ASC, id ASC`,
+	); err == nil {
+		for tRows.Next() {
+			var t PageTag
+			var kwJSON, sentJSON string
+			if tRows.Scan(&t.ID, &t.BookID, &t.ItemID, &t.ItemKind, &t.Emoji, &t.Color, &kwJSON, &sentJSON, &t.UpdatedAt) != nil {
+				continue
+			}
+			t.Keywords = []string{}
+			t.Sentences = []string{}
+			_ = json.Unmarshal([]byte(kwJSON), &t.Keywords)
+			_ = json.Unmarshal([]byte(sentJSON), &t.Sentences)
+			if t.Keywords == nil {
+				t.Keywords = []string{}
+			}
+			if t.Sentences == nil {
+				t.Sentences = []string{}
+			}
+			if strings.TrimSpace(t.Color) == "" {
+				t.Color = "indigo"
+			}
+			k := t.BookID + "\x00" + t.ItemID
+			tagsByKey[k] = append(tagsByKey[k], t)
+		}
+		_ = tRows.Close()
+	}
+
+	results := make([]RootSearchEntry, 0)
+
+	// Chapters across all workspaces/books.
+	chRows, err := s.db.Query(
+		`SELECT c.id, c.file_name, c.title, c.position, c.volume,
+		        b.id, b.title, w.id, w.name
+		 FROM chapters c
+		 JOIN books b ON b.id = c.book_id
+		 JOIN workspaces w ON w.id = b.workspace_id
+		 ORDER BY w.name ASC, b.title ASC, c.position ASC, c.file_name ASC`,
+	)
+	if err == nil {
+		type rawCh struct {
+			id, fileName, title, bookID, bookTitle, wsID, wsName string
+			position, volume                                     int
+		}
+		byBook := make(map[string][]rawCh)
+		bookOrder := make([]string, 0)
+		for chRows.Next() {
+			var r rawCh
+			if chRows.Scan(&r.id, &r.fileName, &r.title, &r.position, &r.volume, &r.bookID, &r.bookTitle, &r.wsID, &r.wsName) != nil {
+				continue
+			}
+			if _, exists := byBook[r.bookID]; !exists {
+				bookOrder = append(bookOrder, r.bookID)
+			}
+			byBook[r.bookID] = append(byBook[r.bookID], r)
+		}
+		_ = chRows.Close()
+
+		for _, bID := range bookOrder {
+			list := byBook[bID]
+			for idx, r := range list {
+				volNum := r.volume
+				if volNum < 1 {
+					volNum = 1
+				}
+				volTitle := ""
+				if m := volTitles[r.bookID]; m != nil && m[volNum] != "" {
+					volTitle = m[volNum]
+				} else {
+					volTitle = fmt.Sprintf("Volume %d", volNum)
+				}
+				shortID := extractStableChapterID(r.fileName)
+				if shortID == "" {
+					shortID = r.id
+				}
+				tags := tagsByKey[r.bookID+"\x00"+r.id]
+				if tags == nil {
+					tags = []PageTag{}
+				}
+				results = append(results, RootSearchEntry{
+					ID:            r.id,
+					ShortID:       shortID,
+					ItemKind:      "chapter",
+					Title:         r.title,
+					FileName:      r.fileName,
+					ChapterIndex:  idx,
+					WorkspaceName: r.wsName,
+					WorkspacePath: r.wsID,
+					BookID:        r.bookID,
+					BookPath:      r.bookID,
+					BookTitle:     r.bookTitle,
+					VolumeNumber:  volNum,
+					VolumeTitle:   volTitle,
+					Tags:          tags,
+				})
+			}
+		}
+	}
+
+	// Subpages across all workspaces/books.
+	spRows, err := s.db.Query(
+		`SELECT s.id, s.file_name, s.title,
+		        b.id, b.title, w.id, w.name
+		 FROM subpages s
+		 JOIN books b ON b.id = s.book_id
+		 JOIN workspaces w ON w.id = b.workspace_id
+		 ORDER BY w.name ASC, b.title ASC, s.title ASC`,
+	)
+	if err == nil {
+		for spRows.Next() {
+			var spID, fileName, title, bID, bTitle, wsID, wsName string
+			if spRows.Scan(&spID, &fileName, &title, &bID, &bTitle, &wsID, &wsName) != nil {
+				continue
+			}
+			tags := tagsByKey[bID+"\x00"+spID]
+			if tags == nil {
+				tags = []PageTag{}
+			}
+			results = append(results, RootSearchEntry{
+				ID:            spID,
+				ShortID:       spID,
+				ItemKind:      "subpage",
+				Title:         title,
+				FileName:      fileName,
+				ChapterIndex:  -1,
+				WorkspaceName: wsName,
+				WorkspacePath: wsID,
+				BookID:        bID,
+				BookPath:      bID,
+				BookTitle:     bTitle,
+				VolumeNumber:  0,
+				VolumeTitle:   "",
+				Tags:          tags,
+			})
+		}
+		_ = spRows.Close()
+	}
+
+	return results, nil
 }
 
 // ---------------------------------------------------------------- questions

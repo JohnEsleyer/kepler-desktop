@@ -91,6 +91,35 @@ export interface VaultScanResult {
   activeWorkspace: string;
 }
 
+export interface PageTag {
+  id: string;
+  bookId: string;
+  itemId: string;
+  itemKind: 'chapter' | 'subpage';
+  emoji: string;
+  color: string;
+  keywords: string[];
+  sentences: string[];
+  updatedAt: number;
+}
+
+export interface RootSearchEntry {
+  id: string;
+  shortId: string;
+  itemKind: 'chapter' | 'subpage';
+  title: string;
+  fileName: string;
+  chapterIndex: number;
+  workspaceName: string;
+  workspacePath: string;
+  bookId: string;
+  bookPath: string;
+  bookTitle: string;
+  volumeNumber: number;
+  volumeTitle: string;
+  tags: PageTag[];
+}
+
 export interface TabItem {
   id: string;
   workspacePath: string;

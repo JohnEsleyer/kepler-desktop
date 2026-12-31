@@ -117,6 +117,19 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 	target_path TEXT NOT NULL,
 	created_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS page_tags (
+	id             TEXT PRIMARY KEY,
+	book_id        TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+	item_id        TEXT NOT NULL,
+	item_kind      TEXT NOT NULL DEFAULT 'chapter',
+	emoji          TEXT NOT NULL DEFAULT '',
+	color          TEXT NOT NULL DEFAULT 'indigo',
+	keywords_json  TEXT NOT NULL DEFAULT '[]',
+	sentences_json TEXT NOT NULL DEFAULT '[]',
+	updated_at     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_page_tags_book_item ON page_tags(book_id, item_id);
 `
 
 func openSQLiteDB(dbPath string) (*sql.DB, error) {

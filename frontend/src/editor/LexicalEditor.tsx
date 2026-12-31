@@ -172,6 +172,7 @@ interface EditorProps {
   onSave: (targetFileName: string, markdown: string) => Promise<void> | void;
   chapterTitle: string;
   fileName: string;
+  nodeId?: string;
 }
 
 function EditorBridge({
@@ -179,7 +180,9 @@ function EditorBridge({
   onSave,
   chapterTitle,
   fileName,
+  nodeId,
 }: EditorProps) {
+  const [copiedId, setCopiedId] = useState(false);
   const [editor] = useLexicalComposerContext();
   const [savedStatus, setSavedStatus] = useState<string>('Ready');
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -600,6 +603,20 @@ function EditorBridge({
             <span>{isRawView ? 'Visual Mode' : 'Raw Markdown'}</span>
           </button>
 
+          {nodeId && (
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(`@${nodeId}`);
+                setCopiedId(true);
+                window.setTimeout(() => setCopiedId(false), 1400);
+              }}
+              title="Click to copy Quick Switch ID"
+              className="rounded border border-slate-800 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 transition hover:border-indigo-500/40 hover:text-indigo-300"
+            >
+              {copiedId ? 'copied!' : `@${nodeId}`}
+            </button>
+          )}
           <span className="flex items-center gap-1.5 text-xs text-slate-400">
             {savedStatus.includes('Saved') ? (
               <CheckCircle size={13} className="text-emerald-400" />
@@ -704,7 +721,7 @@ function EditorBridge({
   );
 }
 
-export function LexicalMarkdownEditor({ initialContent, onSave, chapterTitle, fileName }: EditorProps) {
+export function LexicalMarkdownEditor({ initialContent, onSave, chapterTitle, fileName, nodeId }: EditorProps) {
   const initialConfig = {
     namespace: 'KeplerEditor',
     theme: editorTheme,
@@ -730,7 +747,7 @@ export function LexicalMarkdownEditor({ initialContent, onSave, chapterTitle, fi
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#030712]">
       <LexicalComposer initialConfig={initialConfig}>
-        <EditorBridge initialContent={initialContent} onSave={onSave} chapterTitle={chapterTitle} fileName={fileName} />
+        <EditorBridge initialContent={initialContent} onSave={onSave} chapterTitle={chapterTitle} fileName={fileName} nodeId={nodeId} />
       </LexicalComposer>
     </div>
   );

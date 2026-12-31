@@ -1,4 +1,4 @@
-import { BookMeta, BookVolume, ChapterViewMode, RootBookEntry, VaultScanResult } from '../types/vault';
+import { BookMeta, BookVolume, ChapterViewMode, PageTag, RootBookEntry, RootSearchEntry, VaultScanResult } from '../types/vault';
 import { Call } from '@wailsio/runtime';
 
 export const VaultAPI = {
@@ -31,6 +31,18 @@ export const VaultAPI = {
   },
   listRootNotebooks: async (): Promise<RootBookEntry[]> => {
     return (await Call.ByName('changeme/services.VaultService.ListRootNotebooks')) as RootBookEntry[];
+  },
+  listRootSearchEntries: async (): Promise<RootSearchEntry[]> => {
+    return (await Call.ByName('changeme/services.VaultService.ListRootSearchEntries')) as RootSearchEntry[];
+  },
+  getItemTags: async (bookPath: string, itemId: string): Promise<PageTag[]> => {
+    return (await Call.ByName('changeme/services.VaultService.GetItemTags', bookPath, itemId)) as PageTag[];
+  },
+  saveItemTag: async (tag: PageTag): Promise<PageTag> => {
+    return (await Call.ByName('changeme/services.VaultService.SaveItemTag', tag)) as PageTag;
+  },
+  deleteItemTag: async (tagId: string): Promise<void> => {
+    await Call.ByName('changeme/services.VaultService.DeleteItemTag', tagId);
   },
   getActiveVault: async (): Promise<string> => {
     return (await Call.ByName('changeme/services.VaultService.GetActiveVault')) as string;

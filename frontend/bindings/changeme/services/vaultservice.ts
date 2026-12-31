@@ -13,6 +13,14 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+/**
+ * ChooseAndReplaceDB opens a file picker for a .db backup, validates it, and replaces the active database atomically.
+ * The selected backup file itself is copied (never moved or deleted).
+ */
+export function ChooseAndReplaceDB(): $CancellablePromise<$models.VaultScanResult | null> {
+    return $Call.ByID(109537597);
+}
+
 export function ChooseRootFolder(): $CancellablePromise<string> {
     return $Call.ByID(1083730264);
 }
@@ -28,10 +36,6 @@ export function ClearActivityLogs(): $CancellablePromise<void> {
     return $Call.ByID(174909504);
 }
 
-/**
- * CloseWorkspace is retained for compatibility; under the root-directory
- * model all subfolders are always visible, so closing only switches away.
- */
 export function CloseWorkspace(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(2235951436, dir);
 }
@@ -44,11 +48,6 @@ export function CreateChapter(bookPath: string, title: string): $CancellableProm
     return $Call.ByID(2781365950, bookPath, title);
 }
 
-/**
- * CreateChapterInVolume creates a new chapter inside the flat chapters/ folder
- * and assigns it to the given volume in book.json (when volume >= 1 or multiple
- * volumes exist).
- */
 export function CreateChapterInVolume(bookPath: string, title: string, volume: number): $CancellablePromise<string> {
     return $Call.ByID(3137396203, bookPath, title, volume);
 }
@@ -57,17 +56,10 @@ export function CreateSubpage(bookPath: string, initialTitle: string): $Cancella
     return $Call.ByID(1096248954, bookPath, initialTitle);
 }
 
-/**
- * CreateVolume creates a new volume in book.json and returns it.
- */
 export function CreateVolume(bookPath: string, title: string): $CancellablePromise<$models.BookVolume | null> {
     return $Call.ByID(2190795811, bookPath, title);
 }
 
-/**
- * CreateWorkspace creates a new workspace folder directly under the root.
- * A root directory must be selected first.
- */
 export function CreateWorkspace(name: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(3496678170, name);
 }
@@ -80,6 +72,10 @@ export function DeleteChapter(bookPath: string, fileName: string): $CancellableP
     return $Call.ByID(1491419135, bookPath, fileName);
 }
 
+export function DeleteItemTag(tagID: string): $CancellablePromise<void> {
+    return $Call.ByID(287536411, tagID);
+}
+
 export function DeleteSubpage(bookPath: string, subpageID: string): $CancellablePromise<void> {
     return $Call.ByID(75449735, bookPath, subpageID);
 }
@@ -88,21 +84,17 @@ export function DeleteVisual(bookPath: string, fileName: string): $CancellablePr
     return $Call.ByID(2059014882, bookPath, fileName);
 }
 
-/**
- * DeleteVolume removes a volume, reassigning all of its chapters (and any stale
- * chapterVolumes entries pointing to it) to the fallback volume.
- */
 export function DeleteVolume(bookPath: string, volumeNumber: number): $CancellablePromise<number> {
     return $Call.ByID(1385283808, bookPath, volumeNumber);
 }
 
-/**
- * DeleteWorkspace permanently removes a workspace folder under the root.
- */
 export function DeleteWorkspace(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(710407791, dir);
 }
 
+/**
+ * ExportVaultZip exports a self-contained SQLite backup snapshot (.db) via VACUUM INTO.
+ */
 export function ExportVaultZip(): $CancellablePromise<string> {
     return $Call.ByID(2062305120);
 }
@@ -119,14 +111,32 @@ export function GetActivityLogs(): $CancellablePromise<string[] | null> {
 }
 
 /**
- * GetRootDirectory returns the configured root directory.
+ * GetDBPath returns the active SQLite database path.
+ */
+export function GetDBPath(): $CancellablePromise<string> {
+    return $Call.ByID(142579102);
+}
+
+/**
+ * GetDBSize returns the size of the active SQLite database file (plus WAL/SHM sidecars) in bytes.
+ */
+export function GetDBSize(): $CancellablePromise<number> {
+    return $Call.ByID(596619796);
+}
+
+export function GetItemTags(bookPath: string, itemID: string): $CancellablePromise<$models.PageTag[] | null> {
+    return $Call.ByID(2973450245, bookPath, itemID);
+}
+
+/**
+ * GetRootDirectory returns the path to the active SQLite database file.
  */
 export function GetRootDirectory(): $CancellablePromise<string> {
     return $Call.ByID(98073102);
 }
 
 /**
- * GetRootName returns the basename of the configured root directory.
+ * GetRootName returns the workspace root name used for LAN sync matching.
  */
 export function GetRootName(): $CancellablePromise<string> {
     return $Call.ByID(4022319636);
@@ -137,16 +147,21 @@ export function GetSubpage(bookPath: string, subpageID: string): $CancellablePro
 }
 
 /**
- * ListRootNotebooks returns a lightweight index of all notebooks across every
- * workspace under the active root directory for the Ctrl+Shift+P palette.
+ * ListRootNotebooks returns a lightweight index of all notebooks across every workspace.
  */
 export function ListRootNotebooks(): $CancellablePromise<$models.RootBookEntry[] | null> {
     return $Call.ByID(2329538537);
 }
 
 /**
- * MoveChapterToVolume assigns a chapter to targetVolume inside book.json.
+ * ListRootSearchEntries returns all chapters and subpages across every workspace
+ * under the root, enriched with their volume metadata and custom PageTags for
+ * Quick Switch querying (@id, #keyword, "sentence").
  */
+export function ListRootSearchEntries(): $CancellablePromise<$models.RootSearchEntry[] | null> {
+    return $Call.ByID(1968097951);
+}
+
 export function MoveChapterToVolume(bookPath: string, fileName: string, targetVolume: number): $CancellablePromise<void> {
     return $Call.ByID(141629886, bookPath, fileName, targetVolume);
 }
@@ -155,17 +170,10 @@ export function OpenTerminalPath(targetPath: string): $CancellablePromise<string
     return $Call.ByID(1134889962, targetPath);
 }
 
-/**
- * ReloadAfterSync revalidates the root/active workspace after a LAN transfer
- * has atomically replaced the root directory contents.
- */
 export function ReloadAfterSync(): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(441481649);
 }
 
-/**
- * RenameVolume updates the display title of an existing volume.
- */
 export function RenameVolume(bookPath: string, volumeNumber: number, newTitle: string): $CancellablePromise<void> {
     return $Call.ByID(3768681825, bookPath, volumeNumber, newTitle);
 }
@@ -174,8 +182,19 @@ export function ReorderChapters(bookPath: string, fileNames: string[] | null): $
     return $Call.ByID(1887055030, bookPath, fileNames);
 }
 
+/**
+ * ReplaceDatabaseFromFile validates a received SQLite snapshot and swaps it in atomically.
+ */
+export function ReplaceDatabaseFromFile(srcPath: string): $CancellablePromise<void> {
+    return $Call.ByID(2357815296, srcPath);
+}
+
 export function SaveChapter(bookPath: string, fileName: string, content: string): $CancellablePromise<void> {
     return $Call.ByID(71708153, bookPath, fileName, content);
+}
+
+export function SaveItemTag(tag: $models.PageTag): $CancellablePromise<$models.PageTag> {
+    return $Call.ByID(2433591425, tag);
 }
 
 export function SaveQuestions(bookPath: string, questionsJSON: string): $CancellablePromise<void> {
@@ -206,29 +225,35 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
     return $Call.ByID(1430903802, app);
 }
 
-/**
- * SetChapterDefaultView persists the default view mode for a chapter in
- * book.json (chapterDefaultViews[fileName]).
- */
 export function SetChapterDefaultView(bookPath: string, fileName: string, view: string): $CancellablePromise<void> {
     return $Call.ByID(335155704, bookPath, fileName, view);
 }
 
 /**
- * SetRootDirectory sets (and creates if needed) the root directory. Every
- * non-hidden subfolder under it is automatically a workspace.
+ * SetRootDirectory selects (or creates) a SQLite DB file path, or `<dir>/kepler.db` if a directory is passed.
  */
 export function SetRootDirectory(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(2793409010, dir);
+}
+
+/**
+ * SetRootName updates the workspace root name used for LAN sync matching.
+ */
+export function SetRootName(name: string): $CancellablePromise<string> {
+    return $Call.ByID(3269995576, name);
+}
+
+/**
+ * SnapshotDB produces a self-contained single-file SQLite snapshot via VACUUM INTO.
+ */
+export function SnapshotDB(destPath: string): $CancellablePromise<void> {
+    return $Call.ByID(2676046319, destPath);
 }
 
 export function SwitchWorkspace(dir: string): $CancellablePromise<$models.VaultScanResult | null> {
     return $Call.ByID(1847686678, dir);
 }
 
-/**
- * TouchBookOpened records the last-opened timestamp in book.json.
- */
 export function TouchBookOpened(bookPath: string): $CancellablePromise<void> {
     return $Call.ByID(3813514196, bookPath);
 }
