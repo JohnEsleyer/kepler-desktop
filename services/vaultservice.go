@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -190,25 +189,22 @@ func (s *VaultService) GetDBSize() (int64, error) {
 	return total, nil
 }
 
-// ChooseAndReplaceDB opens a file picker for a .db backup, validates it, and replaces the active database atomically.
-// The selected backup file itself is copied (never moved or deleted).
+// ChooseAndReplaceDB opens a file picker for a backup archive (.zip, or legacy
+// .db), extracts it, validates it, and replaces the active database atomically.
 func (s *VaultService) ChooseAndReplaceDB() (*VaultScanResult, error) {
 	app := s.getApp()
 	if app == nil {
 		return nil, fmt.Errorf("app not initialized")
 	}
 	dialog := app.Dialog.OpenFile().
-		SetTitle("Select Kepler SQLite Database (.db) to Restore").
+		SetTitle("Select Kepler Backup (.zip) to Restore").
 		CanChooseDirectories(false).
 		CanChooseFiles(true).
-		AddFilter("SQLite Database (*.db, *.sqlite, *.sqlite3)", "*.db;*.sqlite;*.sqlite3")
+		AddFilter("Kepler Backup (*.zip)", "*.zip").
+		AddFilter("Legacy SQLite Database (*.db, *.sqlite, *.sqlite3)", "*.db;*.sqlite;*.sqlite3")
 	chosen, err := dialog.PromptForSingleSelection()
 	if err != nil || strings.TrimSpace(chosen) == "" {
 		return nil, err
-	}
-
-	if err := validateSQLiteFile(chosen); err != nil {
-		return nil, fmt.Errorf("invalid database file: %w", err)
 	}
 
 	livePath := s.GetDBPath()
@@ -220,29 +216,15 @@ func (s *VaultService) ChooseAndReplaceDB() (*VaultScanResult, error) {
 		return nil, err
 	}
 
-	tempFile, err := os.CreateTemp(parentDir, ".kepler-restore-*.db")
+	tempDB, cleanup, err := prepareBackupForRestore(chosen, parentDir)
 	if err != nil {
 		return nil, err
 	}
-	tempPath := tempFile.Name()
-	defer os.Remove(tempPath)
-
-	src, err := os.Open(chosen)
-	if err != nil {
-		_ = tempFile.Close()
-		return nil, err
+	defer cleanup()
+	if err := validateSQLiteFile(tempDB); err != nil {
+		return nil, fmt.Errorf("invalid database file: %w", err)
 	}
-	if _, err := io.Copy(tempFile, src); err != nil {
-		_ = src.Close()
-		_ = tempFile.Close()
-		return nil, err
-	}
-	_ = src.Close()
-	if err := tempFile.Close(); err != nil {
-		return nil, err
-	}
-
-	if err := s.ReplaceDatabaseFromFile(tempPath); err != nil {
+	if err := s.ReplaceDatabaseFromFile(tempDB); err != nil {
 		return nil, err
 	}
 	return s.ReloadAfterSync(), nil
@@ -2233,11 +2215,18 @@ func (s *VaultService) DeleteVisual(bookPath, fileName string) error {
 
 // ------------------------------------------------------------------- export
 
-// ExportVaultZip exports a self-contained SQLite backup snapshot (.db) via VACUUM INTO.
+// ExportVaultZip exports a .zip backup archive containing the complete SQLite
+// snapshot plus all cover images as standalone files.
 func (s *VaultService) ExportVaultZip() (string, error) {
+	s.mu.RLock()
+	db := s.db
+	s.mu.RUnlock()
+	if db == nil {
+		return "", fmt.Errorf("database is not initialized")
+	}
 	home, _ := os.UserHomeDir()
-	outPath := filepath.Join(home, "Downloads", fmt.Sprintf("kepler-backup-%d.db", time.Now().Unix()))
-	if err := s.SnapshotDB(outPath); err != nil {
+	outPath := filepath.Join(home, "Downloads", fmt.Sprintf("kepler-backup-%d.zip", time.Now().Unix()))
+	if err := createBackupZip(db, outPath); err != nil {
 		return "", err
 	}
 	return outPath, nil

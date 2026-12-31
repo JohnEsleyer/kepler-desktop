@@ -14,7 +14,8 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
- * ChooseAndReplaceDB opens a file picker for a .db backup, validates it, and replaces the active database atomically.
+ * ChooseAndReplaceDB opens a file picker for a backup archive (.zip, or legacy
+ * .db), extracts it, validates it, and replaces the active database atomically.
  * The selected backup file itself is copied (never moved or deleted).
  */
 export function ChooseAndReplaceDB(): $CancellablePromise<$models.VaultScanResult | null> {
@@ -93,7 +94,8 @@ export function DeleteWorkspace(dir: string): $CancellablePromise<$models.VaultS
 }
 
 /**
- * ExportVaultZip exports a self-contained SQLite backup snapshot (.db) via VACUUM INTO.
+ * ExportVaultZip exports a .zip backup archive containing the complete SQLite
+ * snapshot plus all cover images as standalone files.
  */
 export function ExportVaultZip(): $CancellablePromise<string> {
     return $Call.ByID(2062305120);

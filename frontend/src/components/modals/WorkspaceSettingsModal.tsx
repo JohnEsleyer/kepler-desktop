@@ -51,7 +51,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     setIsExporting(true);
     try {
       const target = await VaultAPI.exportVaultZip();
-      showAlert('Backup Created', `SQLite database backup saved to:\n${target}`);
+      showAlert('Backup Created', `Kepler backup archive (.zip) saved to:\n${target}`);
     } catch (e) {
       showAlert('Backup Failed', `${e}`);
     } finally {
@@ -63,8 +63,8 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     const ok = await showConfirm({
       title: 'Replace Active Database',
       message:
-        'Select a Kepler .db backup file to replace your current database. A safety backup will be kept briefly during the swap, and the file will be validated before replacing your data.',
-      confirmText: 'Choose .db File',
+        'Select a Kepler .zip backup archive to replace your current data. The archive is extracted and validated first, and a safety backup of your current database is kept during the swap.',
+      confirmText: 'Choose .zip File',
       isDanger: true,
     });
     if (!ok) return;
@@ -75,7 +75,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
       if (result) {
         await loadDBSize();
         onRefreshWorkspace();
-        showAlert('Database Replaced', 'Your SQLite database has been restored and reloaded successfully.');
+        showAlert('Backup Restored', 'Your Kepler backup has been restored and reloaded successfully.');
       }
     } catch (e) {
       showAlert('Restore Failed', `${e}`);
@@ -245,7 +245,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Database Backup (.db) Section */}
+          {/* Data Backup (.zip) Section */}
           <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
             <div className="flex items-start justify-between gap-4">
               <div className="flex min-w-0 items-center gap-3">
@@ -254,13 +254,13 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <p className="text-xs font-semibold text-slate-200">Database Backup & Restore (.db)</p>
+                    <p className="text-xs font-semibold text-slate-200">Data Backup & Restore (.zip)</p>
                     <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
                       {formatMB(dbSizeBytes)}
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
-                    Download a self-contained SQLite snapshot to your Downloads folder, or restore from an existing .db file.
+                    Download a .zip archive containing all workspaces, chapters, and images, or restore from a Kepler .zip backup.
                   </p>
                 </div>
               </div>
@@ -273,7 +273,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                 className="flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-600/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-600/30 hover:text-white disabled:opacity-50"
               >
                 <Upload size={13} />
-                <span>{isReplacing ? 'Replacing...' : 'Upload & Replace .db'}</span>
+                <span>{isReplacing ? 'Replacing...' : 'Import .zip Backup'}</span>
               </button>
               <button
                 type="button"
@@ -282,7 +282,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                 className="flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/35 hover:text-white disabled:opacity-50"
               >
                 <Download size={13} />
-                <span>{isExporting ? 'Saving...' : 'Download .db'}</span>
+                <span>{isExporting ? 'Saving...' : 'Download .zip'}</span>
               </button>
             </div>
           </div>
