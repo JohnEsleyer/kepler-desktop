@@ -300,6 +300,9 @@ func (s *VaultService) ReplaceDatabaseFromFile(srcPath string) error {
 	backupPath := fmt.Sprintf("%s.bak-%d", livePath, time.Now().UnixNano())
 
 	if s.db != nil {
+		// Flush WAL contents into the main database file before moving it
+		// aside, so the retained .bak backup is complete and consistent.
+		_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
 		_ = s.db.Close()
 		s.db = nil
 	}
@@ -364,9 +367,8 @@ func (s *VaultService) ReplaceDatabaseFromFile(srcPath string) error {
 	_ = setSetting(newDB, "active_workspace_id", s.activeWS)
 	s.persistDBPointer(livePath)
 
-	if hadLive {
-		_ = os.Remove(backupPath)
-	}
+	// Keep backupPath so a destructive incoming snapshot can always be rolled
+	// back manually; the previous implementation deleted it immediately.
 	return nil
 }
 
